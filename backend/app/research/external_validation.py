@@ -238,11 +238,11 @@ def in_domain_probe(features, diagnosis, clusters, iterations=2000):
     return result
 
 
-def internal_single_sequence_reference(experiment_root, sets, iterations=2000):
-    """ACL AUC on the internal expert studies when each head sees only its sagittal fluid-sensitive slot.
+def internal_acl_predictions(experiment_root, sets):
+    """Out-of-fold ACL probabilities on the internal expert studies, from one sequence and from all sequences.
 
     Each expert study is scored by the heads whose training excluded its fold, exactly as in the
-    registered comparison, so this isolates the effect of restricting the input to one sequence.
+    registered comparison. Returns labels, leakage groups and {(arm, input): seed-ensemble probabilities}.
     """
     experiment_root = Path(experiment_root)
     manifest = json.loads((experiment_root / 'manifest.json').read_text())
@@ -251,7 +251,7 @@ def internal_single_sequence_reference(experiment_root, sets, iterations=2000):
     folds = np.asarray([r['fold'] for r in manifest['folds']]); groups = np.asarray([r['leakage_group'] for r in manifest['folds']])
     usable = np.isfinite(gold).all(1) & masks[:, SAGITTAL_FLUID_SLOT]
     restricted = np.zeros_like(masks); restricted[:, SAGITTAL_FLUID_SLOT] = True
-    y = gold[usable, ACL]; output = {}; both = {}
+    both = {}
     for arm, heads in sets.items():
         if any('all' in fold_heads for fold_heads in heads.values()):
             continue  # the final model was trained on the expert studies
@@ -265,12 +265,22 @@ def internal_single_sequence_reference(experiment_root, sets, iterations=2000):
                         p[held] = predict(load_head(path, features.shape[-1]), features[held], mask[held])[:, ACL]
                 per_seed.append(p[usable])
             both[(arm, label)] = np.mean(per_seed, axis=0)
+    return gold[usable, ACL], groups[usable], both
+
+
+def internal_single_sequence_reference(experiment_root, sets, iterations=2000):
+    """ACL AUC on the internal expert studies when each head sees only its sagittal fluid-sensitive slot.
+
+    This isolates the effect of restricting the input to one sequence from the change of hospital.
+    """
+    y, groups, both = internal_acl_predictions(experiment_root, sets)
+    output = {}
     for (arm, label), p in both.items():
         entry = describe(y, p)
         if iterations:
-            entry.update(cluster_bootstrap(y, {arm: p}, groups[usable], arm, iterations)[arm])
+            entry.update(cluster_bootstrap(y, {arm: p}, groups, arm, iterations)[arm])
         output.setdefault(arm, {})[label] = entry
-    return dict(expert_studies_with_sequence=int(usable.sum()), arms=output)
+    return dict(expert_studies_with_sequence=len(y), arms=output)
 
 
 def run(external_root, artifact_root, experiment_id, encoder, iterations=2000, log=print):
