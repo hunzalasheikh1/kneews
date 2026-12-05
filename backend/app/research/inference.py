@@ -115,7 +115,12 @@ def infer_final_study(db,study_id,progress=None):
     features,mask,metadata=encoder.study(study.series,settings.data_root)
     del encoder
     if progress:progress(.8,'Applying final model ensemble')
-    result=predict_final(root,features,mask)
+    result=predict_final(root,features,mask,explain=True)
+    by_slot={source['slot']:source['series_id'] for source in metadata['sources']}
+    for sequence in result['explanation']['sequences']:sequence['series_id']=by_slot.get(sequence['slot'])
+    # Slice-level scores are deliberately left out of the product: on the external dataset they did not
+    # agree with the radiologist-marked ACL slices (AMENDMENT-008, slice_evidence).
+    result['explanation']['slice_level']='Not shown: single-slice scores failed the check against radiologist-marked ACL slices'
     if metadata['errors']:
         for finding in result['findings']:
             finding['review_required']=True;finding['reasons'].append('One or more image series could not be processed')

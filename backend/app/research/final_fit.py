@@ -135,7 +135,8 @@ def run_final_fit(parent,device='mps'):
     return str(output)
 
 
-def predict_final(root,features,mask,device='cpu'):
+def predict_final(root,features,mask,device='cpu',explain=False,slices=None):
+    """Seed-ensemble prediction of the final model; `explain` adds the occlusion explanation of the same heads."""
     root=Path(root);config=json.loads((root/'manifest.json').read_text());status=json.loads((root/'status.json').read_text())
     if config.get('kind')!='final_all_studies' or status['status']!='completed' or status['completed_seeds']!=config['seeds']:
         raise ValueError('Final inference requires every completed final-model seed')
@@ -144,7 +145,7 @@ def predict_final(root,features,mask,device='cpu'):
     features=np.asarray(features,np.float32);mask=np.asarray(mask)
     if features.shape!=(6,config['feature_dimension']) or mask.shape!=(6,) or mask.dtype!=np.bool_ or not mask.any() or not np.isfinite(features).all():
         raise ValueError('Invalid final-model feature input')
-    actual=resolve_device(device);predictions=[]
+    actual=resolve_device(device);predictions=[];models=[]
     for seed in config['seeds']:
         checkpoint=status['checkpoints'][str(seed)]
         filename=f'pooled-seed{seed}.pt'
@@ -156,8 +157,13 @@ def predict_final(root,features,mask,device='cpu'):
         model=SlotHead(config['feature_dimension'])
         model.load_state_dict(torch.load(path,map_location='cpu',weights_only=True));model.to(actual)
         predictions.append(predict(model,features[None],mask[None],device=actual)[0])
+        models.append(model)
     result=summarize_seed_predictions(predictions,int(mask.reshape(3,2).any(1).sum()))
     for finding,row in zip(FINDINGS,result['findings']):row['finding']=finding
-    return dict(**result,prediction_source='final_all_studies_seed_ensemble',parent_experiment_id=config['parent_experiment_id'],
+    output=dict(**result,prediction_source='final_all_studies_seed_ensemble',parent_experiment_id=config['parent_experiment_id'],
                 final_manifest_hash=status['manifest_hash'],training_studies=config['training_studies'],
                 independent_evaluation_available=False,clinically_validated=False)
+    if explain:
+        from .attribution import explain_study
+        output['explanation']=explain_study([model.cpu() for model in models],features,mask,slices)
+    return output

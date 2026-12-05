@@ -142,7 +142,7 @@ def languages(db):
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('task',choices=['audit','audit-label-runtime','features','local-labels','languages','train','benchmark','benchmark-sampling','audit-export','audit-import','readiness','repair-labels','benchmark-labels','verify-device','final-fit','sota-baselines','depth-studies','external-kneemri'])
+    parser=argparse.ArgumentParser();parser.add_argument('task',choices=['audit','audit-label-runtime','features','local-labels','languages','train','benchmark','benchmark-sampling','audit-export','audit-import','readiness','repair-labels','benchmark-labels','verify-device','final-fit','sota-baselines','depth-studies','external-kneemri','external-transfer','attribution','encoder-benchmark','demo-external-cases'])
     parser.add_argument('--limit',type=int);parser.add_argument('--device',default='auto')
     parser.add_argument('--per-language',type=int)
     parser.add_argument('--workers',type=int,choices=[1,2,3,4],default=1)
@@ -182,8 +182,28 @@ def main():
         result=run_external(ROOT/'data/external/kneemri',settings.artifact_root,args.source_experiment,
                             FrozenEncoder(ROOT/'models/dinov2-small',device=args.device),log=lambda line:print(line,flush=True))
         print(json.dumps(result['variants']['primary']['outcomes']['any_injury_vs_healthy'],indent=2));return
+    if args.task=='external-transfer':
+        if not args.source_experiment:parser.error('Transfer studies require --source-experiment')
+        from .transfer import run_transfer
+        result=run_transfer(ROOT/'data/external/kneemri',settings.artifact_root,args.source_experiment,log=lambda line:print(line,flush=True))
+        print(json.dumps({arm:{k:v for k,v in value.items() if k in ('at_half','internal_threshold','ranking')} for arm,value in result['operating_points'].items()},indent=2));return
+    if args.task=='encoder-benchmark':
+        from .devices import resolve_device
+        from .encoders import run_benchmark
+        result=run_benchmark(ROOT/'data/external/kneemri',settings.artifact_root,ROOT/'models',device=resolve_device(args.device),log=lambda line:print(line,flush=True))
+        print(json.dumps({key:{k:row.get(k) for k in ('auc','auc_interval','reference_minus_arm_interval')} for key,row in result['outcomes']['any_injury_vs_healthy'].items()},indent=2));return
+    if args.task=='attribution':
+        if not args.source_experiment:parser.error('Attribution studies require --source-experiment')
+        from .attribution import run_attribution
+        from .features import FrozenEncoder
+        result=run_attribution(settings.artifact_root/'experiments'/args.source_experiment,settings.artifact_root,args.source_experiment,
+                               ROOT/'data/external/kneemri',FrozenEncoder(ROOT/'models/dinov2-small',device=args.device),log=lambda line:print(line,flush=True))
+        print(json.dumps(result['slice_evidence']['all'],indent=2));return
     with SessionLocal() as db:
         if args.task=='audit':audit(db)
+        elif args.task=='demo-external-cases':
+            from .demo_cases import import_cases
+            print(json.dumps(import_cases(db,ROOT/'data/external/kneemri',settings.data_root),indent=2))
         elif args.task=='final-fit':
             if not args.source_experiment:parser.error('Final fitting requires --source-experiment')
             from ..models import Experiment
