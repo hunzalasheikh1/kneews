@@ -142,7 +142,7 @@ def languages(db):
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('task',choices=['audit','audit-label-runtime','features','local-labels','languages','train','benchmark','benchmark-sampling','audit-export','audit-import','readiness','repair-labels','benchmark-labels','verify-device','final-fit'])
+    parser=argparse.ArgumentParser();parser.add_argument('task',choices=['audit','audit-label-runtime','features','local-labels','languages','train','benchmark','benchmark-sampling','audit-export','audit-import','readiness','repair-labels','benchmark-labels','verify-device','final-fit','sota-baselines','depth-studies','external-kneemri'])
     parser.add_argument('--limit',type=int);parser.add_argument('--device',default='auto')
     parser.add_argument('--per-language',type=int)
     parser.add_argument('--workers',type=int,choices=[1,2,3,4],default=1)
@@ -158,6 +158,30 @@ def main():
     if args.task=='verify-device':
         from .devices import verify_training_device
         print(json.dumps(verify_training_device(args.device),indent=2));return
+    if args.task=='sota-baselines':
+        if not args.source_experiment:parser.error('Baselines require --source-experiment')
+        from .devices import resolve_device
+        from .noise_robust import run_baselines
+        from .leases import stage_lease
+        with stage_lease('image-training'):
+            result=run_baselines(settings.artifact_root/'experiments'/args.source_experiment,
+                                 settings.artifact_root/'sota_baselines'/args.source_experiment,device=resolve_device(args.device))
+        print(json.dumps({name:entry['seed_ensemble'] for name,entry in result['baselines'].items()},indent=2));return
+    if args.task=='depth-studies':
+        if not args.source_experiment:parser.error('Depth studies require --source-experiment')
+        from .devices import resolve_device
+        from .depth import run_depth
+        result=run_depth(settings.artifact_root/'experiments'/args.source_experiment,
+                         settings.artifact_root/'depth'/args.source_experiment,device=resolve_device(args.device),
+                         log=lambda line:print(line,flush=True))
+        print(json.dumps(dict(image_informed=result['image_informed']['seed_ensemble'],pooled=result['reference']['pooled']['seed_ensemble']),indent=2));return
+    if args.task=='external-kneemri':
+        if not args.source_experiment:parser.error('External validation requires --source-experiment')
+        from .external_validation import run as run_external
+        from .features import FrozenEncoder
+        result=run_external(ROOT/'data/external/kneemri',settings.artifact_root,args.source_experiment,
+                            FrozenEncoder(ROOT/'models/dinov2-small',device=args.device),log=lambda line:print(line,flush=True))
+        print(json.dumps(result['variants']['primary']['outcomes']['any_injury_vs_healthy'],indent=2));return
     with SessionLocal() as db:
         if args.task=='audit':audit(db)
         elif args.task=='final-fit':
