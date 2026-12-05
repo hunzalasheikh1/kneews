@@ -189,22 +189,26 @@ def describe(y, p):
 
 
 def cluster_bootstrap(y, probabilities, clusters, reference, iterations=2000, seed=2026):
-    """Percentile intervals for each arm's AUC and for reference minus arm, resampling exams."""
-    y = np.asarray(y); clusters = np.asarray(clusters); unique = np.unique(clusters)
+    """Percentile intervals for each arm's AUC and Brier score and for reference minus arm, resampling exams."""
+    y = np.asarray(y, float); clusters = np.asarray(clusters); unique = np.unique(clusters)
     members = [np.flatnonzero(clusters == c) for c in unique]
     rng = np.random.default_rng(seed); draws = {arm: [] for arm in probabilities}
     for _ in range(iterations):
         index = np.concatenate([members[i] for i in rng.integers(0, len(unique), len(unique))])
-        values = {arm: auc(y[index], p[index]) for arm, p in probabilities.items()}
-        if any(v is None for v in values.values()):
+        values = {arm: (auc(y[index], p[index]), float(np.mean((y[index] - p[index]) ** 2))) for arm, p in probabilities.items()}
+        if any(v[0] is None for v in values.values()):
             continue
         for arm, v in values.items():
             draws[arm].append(v)
     output = {}
     for arm, values in draws.items():
-        values = np.asarray(values); entry = dict(auc_interval=np.quantile(values, [.025, .975]).tolist(), valid_replicates=len(values))
+        values = np.asarray(values)
+        entry = dict(auc_interval=np.quantile(values[:, 0], [.025, .975]).tolist(),
+                     brier_interval=np.quantile(values[:, 1], [.025, .975]).tolist(), valid_replicates=len(values))
         if reference in draws and arm != reference:
-            entry['reference_minus_arm_interval'] = np.quantile(np.asarray(draws[reference]) - values, [.025, .975]).tolist()
+            difference = np.asarray(draws[reference]) - values
+            entry['reference_minus_arm_interval'] = np.quantile(difference[:, 0], [.025, .975]).tolist()
+            entry['reference_minus_arm_brier_interval'] = np.quantile(difference[:, 1], [.025, .975]).tolist()
         output[arm] = entry
     return output
 

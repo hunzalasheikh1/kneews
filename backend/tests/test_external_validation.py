@@ -57,6 +57,8 @@ def test_bootstrap_resamples_whole_exams_and_reports_paired_difference():
     out = ev.cluster_bootstrap(y, dict(strong=strong, weak=weak), clusters, 'strong', iterations=200)
     assert out['strong']['auc_interval'][0] > out['weak']['auc_interval'][1]
     assert out['weak']['reference_minus_arm_interval'][0] > 0 and 'reference_minus_arm_interval' not in out['strong']
+    # A lower Brier score is better, so strong minus weak is below zero.
+    assert out['weak']['reference_minus_arm_brier_interval'][1] < 0 and out['strong']['brier_interval'][1] < out['weak']['brier_interval'][0]
 
 
 def test_outcome_definitions_select_the_right_exams():
