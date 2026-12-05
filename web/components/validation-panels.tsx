@@ -173,12 +173,14 @@ function PerFinding({data}:{data:Validation['baselines']}){
 function Encoders({data}:{data:Validation['encoders']}){
  if(!data.available||!data.encoders||!data.outcomes||!data.reference)return <section className="panel"><Unavailable title="Encoder benchmark not available"/></section>;
  const any=data.outcomes.any_injury_vs_healthy,rupture=data.outcomes.complete_rupture_vs_healthy,reference=data.reference;
+ const better=Object.keys(data.encoders).filter(key=>key!==reference&&(any[key]?.reference_minus_arm_interval?.[1]??0)<0);
  const describe=(i:Interval)=>!i||i.length!==2?{text:'—',tone:''}:i[1]<0?{text:'Better than deployed',tone:'better'}:i[0]>0?{text:'Worse than deployed',tone:'worse'}:{text:'No supported difference',tone:''};
  return <section className="panel"><div className="section-title"><div><h2>Is the frozen image encoder the limit?</h2><p>The same supervised probe on the external dataset with the encoder swapped. Slice sampling, crop and pooling are unchanged.</p></div><span className="tag">EXPLORATORY</span></div>
   <div className="table-wrap"><table><thead><tr><th>ENCODER</th><th>PRETRAINING</th><th>FEATURE SIZE</th><th>ANY ACL INJURY · AUC</th><th>DEPLOYED − ENCODER (AUC)</th><th>COMPLETE RUPTURE · AUC</th></tr></thead><tbody>
    {Object.entries(data.encoders).map(([key,e])=>{const v=describe(any[key]?.reference_minus_arm_interval);return <tr key={key} className={key===reference?'proposed-row':''}><td><strong>{e.name}</strong></td><td>{e.pretraining}</td><td>{e.embedding_dimension}</td>
     <td>{num(any[key]?.auc)} ({range(any[key]?.auc_interval)})</td><td>{key===reference?'Reference':<>{range(any[key]?.reference_minus_arm_interval)} <span className={`verdict ${v.tone}`}>{v.text}</span></>}</td><td>{num(rupture[key]?.auc)} ({range(rupture[key]?.auc_interval)})</td></tr>})}
   </tbody></table></div>
+  <p className="panel-note">{better.length?`Measurably better than the deployed encoder: ${better.map(key=>data.encoders![key].name).join(', ')}.`:'None of the larger or radiology-pretrained encoders is measurably better than the deployed one. Encoder size is therefore not what limits these features; the remaining suspects are that the encoder stays frozen and that each sequence is reduced to one average over slices.'}</p>
   {Object.keys(data.unavailable||{}).length>0&&<p className="panel-note">Not available on this machine: {Object.keys(data.unavailable!).join(', ')}.</p>}
   <ul className="limit-list">{data.limits?.map(item=><li key={item}>{item}</li>)}</ul></section>;
 }
