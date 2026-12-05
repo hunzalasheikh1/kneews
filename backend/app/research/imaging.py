@@ -87,6 +87,11 @@ def physical_crop(slice_image, spacing, field_mm=130, size=224):
     return zoom(canvas,(size/crop_size[0],size/crop_size[1]),order=1,prefilter=False)
 
 
+def sample_indices(depth,samples=16):
+    """Centre slice of each 2.5D input: evenly spaced over the middle 80% of the volume."""
+    return np.rint(np.linspace(.1*(depth-1),.9*(depth-1),samples)).astype(int)
+
+
 def sample_25d(image, plane, laterality='unknown', samples=16, size=224, field_mm=130):
     axes={'Sagittal':0,'Coronal':1,'Axial':2}
     if plane not in axes: raise ValueError('Unknown anatomical plane')
@@ -94,7 +99,7 @@ def sample_25d(image, plane, laterality='unknown', samples=16, size=224, field_m
     # Canonical RAS x axis points right. Mirror right knees to a left-knee convention.
     if laterality.upper() in ('R','RIGHT'): data=np.flip(data,axis=0)
     axis=axes[plane]; depth=data.shape[axis]
-    indices=np.rint(np.linspace(.1*(depth-1),.9*(depth-1),samples)).astype(int)
+    indices=sample_indices(depth,samples)
     pixel_spacing=[spacing[i] for i in range(3) if i!=axis]
     # np.take on a canonical reoriented (strided) volume may copy the entire
     # volume for every slice. Materialize once, then index inexpensive views.
