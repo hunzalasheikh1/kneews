@@ -347,3 +347,13 @@ def clinical_studies(db:Session=Depends(session)):
                         original_name=(s.metadata_json or {}).get('original_name'),
                         latest_job=dict(id=j.id,status=j.status,progress=j.progress,message=j.message,error=j.error,result=j.result,created_at=j.created_at) if j else None))
     return out
+
+
+@app.get('/api/validation')
+def validation():
+    """Saved post-defence extension results: matched baselines, depth studies and external validation."""
+    from .research.inference import final_model_root
+    from .research.validation_summary import summarize
+    try:experiment_id=final_model_root().name
+    except ValueError as exc:raise HTTPException(404,str(exc))
+    return summarize(settings.artifact_root,experiment_id)
