@@ -2,20 +2,40 @@
 import {useEffect,useState} from 'react';
 import {FlaskConical,Globe,Layers,Microscope,ShieldCheck} from 'lucide-react';
 import {getJSON} from '../lib/api';
+import {HeatCell,LineChart} from './validation-charts';
 
 type Four={macro_auc:number;worst_finding_auc:number;brier:number;ece:number};
 type Interval=number[]|null|undefined;
-type BaselineRow={key:string;name:string;reference:string|null;seed_ensemble:Four;per_seed_macro_auc:number[];pooled_minus_baseline:{brier:Interval;macro_auc:Interval}};
+type BaselineRow={key:string;name:string;reference:string|null;seed_ensemble:Four;per_finding_auc?:Record<string,number|null>|null;per_seed_macro_auc:number[];pooled_minus_baseline:{brier:Interval;macro_auc:Interval}};
 type ExternalArm={n:number;positives:number;auc:number;brier:number;ece:number;mean_probability:number;sensitivity_at_half:number|null;specificity_at_half:number|null;auc_interval?:number[];brier_interval?:number[];reference_minus_arm_interval?:number[];reference_minus_arm_brier_interval?:number[]};
 type Validation={experiment_id:string;status:string;
- baselines:{available:boolean;rows?:BaselineRow[];reference?:Record<string,Four>;protocol?:string;control_max_difference?:number;expert_studies?:number;seeds?:number[]};
+ baselines:{available:boolean;rows?:BaselineRow[];reference?:Record<string,Four>;reference_per_finding_auc?:Record<string,Record<string,number|null>|null>;protocol?:string;control_max_difference?:number;expert_studies?:number;seeds?:number[]};
  depth:{available:boolean;reference?:Record<string,Four>;pooling?:(Four&{pooling:number|string;registered:boolean})[];pooling_note?:string;
   efficiency?:{expert_studies_for_reliability:number;all_available:boolean;repeats:number;macro_auc:{mean:number;sd:number};brier:{mean:number;sd:number};ece:{mean:number;sd:number}}[];efficiency_note?:string;
   image_informed?:{seed_ensemble:Four;minus_pooled:{brier:Interval;macro_auc:Interval};minus_binary:{brier:Interval;macro_auc:Interval};note:string}};
  external:{available:boolean;dataset?:{name:string;doi:string;licence:string;volumes:number;exams:number;sequence:string;diagnosis_counts:Record<string,number>};input?:string;
   outcomes?:Record<string,Record<string,ExternalArm>>;sensitivity?:{variant:string;assumed_field_of_view_mm:number;reversed_slices:boolean;auc:Record<string,number>}[];
   internal_reference?:{expert_studies_with_sequence:number;arms:Record<string,Record<string,ExternalArm>>};in_domain_probe?:ExternalArm&{note:string};
-  literature?:{source:string;setting:string;auc:number;interval:number[]|null;comparable:string}[];limits?:string[];excluded_arms?:Record<string,string>}};
+  literature?:{source:string;setting:string;auc:number;interval:number[]|null;comparable:string}[];limits?:string[];excluded_arms?:Record<string,string>};
+ transfer:{available:boolean;target?:number;exams?:number;volumes?:number;operating_points?:Record<string,Operating>;
+  adaptation?:{note:string;repeats:number;rows:{labelled_exams:number;methods:Record<string,Record<string,Spread>>;calibrated_threshold:Record<string,Spread>;
+   kneews_minus_scratch_auc:{mean:number;low:number;high:number;share_of_draws_kneews_higher:number};recalibration_negative_slope_draws:number}[]}};
+ attribution:{available:boolean;expert_studies?:number;note?:string;arms?:Record<string,{full_macro_auc:number|null;full_per_finding_auc:Record<string,number|null>;slots:Slot[]}>;
+  slice_evidence?:{all:Localisation;by_diagnosis:Record<string,Localisation>;mean_score_by_position:Record<string,number[]>;note:string}|null};
+ encoders:{available:boolean;encoders?:Record<string,{name:string;pretraining:string;embedding_dimension:number}>;unavailable?:Record<string,string>;reference?:string;
+  outcomes?:Record<string,Record<string,ExternalArm>>;limits?:string[]}};
+type Spread={mean:number;low:number;high:number}|null;
+type Point={threshold:number;sensitivity:number|null;specificity:number|null};
+type Operating={at_half:Point;internal_threshold?:{chosen_on:Point;applied_externally:Point};roc:{false_positive_rate:number;true_positive_rate:number}[];
+ ranking:{sensitivity_at_target_specificity:number;specificity_at_target_sensitivity:number;sensitivity_interval:number[]|null;specificity_interval:number[]|null}};
+type Slot={slot:number;name:string;expert_studies_with_slot:number;mean_attention_when_present:number|null;only_macro_auc?:number|null;only_per_finding_auc?:Record<string,number|null>;
+ full_same_studies_macro_auc?:number|null;hidden_macro_auc?:number|null;studies_changed?:number;full_minus_hidden?:{macro_auc:number[];brier:number[]}|null};
+type Hit={hit_rate:number;chance_rate:number;hit_minus_chance_interval:number[]|null};
+type Localisation={volumes:number;centre_slice:Hit;any_input_slice:Hit;distance_slices:{top_position:number;any_position:number;top_minus_any_interval:number[]|null}};
+const FINDINGS=['ACL','MCL','Medial Meniscus','Lateral Meniscus','Medial OA','Lateral OA','PF OA','Effusion','Synovitis',"Baker's",'Contusion','Fracture'];
+const pct=(n:number|null|undefined)=>n==null?'—':(n*100).toFixed(0)+'%';
+const spread=(v:Spread,digits=3)=>v?`${v.mean.toFixed(digits)} (${v.low.toFixed(2)}–${v.high.toFixed(2)})`:'—';
+
 
 const ARM_NAMES:Record<string,string>={binary:'Binary report targets',masked:'Masked targets',pooled:'Pooled reliability (proposed)',reserve:'Gold-free reserve',final_pooled:'Final all-study pooled model',bce_control:'Binary targets (control rerun)',label_smoothing:'Label smoothing',bootstrap_hard:'Hard bootstrapping',gce:'Generalized cross-entropy',sce:'Symmetric cross-entropy',coteaching:'Co-teaching',elr:'Early-learning regularization',asl:'Asymmetric loss'};
 const OUTCOME_NAMES:Record<string,string>={any_injury_vs_healthy:'Any ACL injury vs healthy',complete_rupture_vs_healthy:'Complete rupture vs healthy',partial_injury_vs_healthy:'Partial injury vs healthy'};
@@ -109,15 +129,102 @@ function Depth({data}:{data:Validation['depth']}){
  </>;
 }
 
+function Transfer({data}:{data:Validation['transfer']}){
+ if(!data.available||!data.operating_points||!data.adaptation)return null;
+ const points=data.operating_points,target=pct(data.target),rows=data.adaptation.rows;
+ const roc=(['pooled','binary'] as const).filter(arm=>points[arm]).map(arm=>({key:arm,name:arm==='pooled'?'Proposed (pooled)':'Binary targets',points:points[arm].roc.map(p=>({x:p.false_positive_rate,y:p.true_positive_rate}))}));
+ const curve=(method:string,name:string)=>({key:method,name,points:rows.map(r=>({x:r.labelled_exams,y:r.methods[method].auc?.mean??0}))});
+ return <>
+  <section className="panel"><div className="section-title"><div><h2>Operating points at the new hospital</h2><p>Any ACL injury against healthy. The ranking above is threshold-free; this shows what a threshold gives in practice.</p></div><span className="tag">EXPLORATORY</span></div>
+   <div className="validation-grid inner">
+    <LineChart title="ROC curves on the external dataset" series={roc} xLabel="False-positive rate" yLabel="Sensitivity" xTicks={[0,.2,.4,.6,.8,1]} yTicks={[0,.2,.4,.6,.8,1]} diagonal formatX={v=>v.toFixed(1)} formatY={v=>v.toFixed(2)} describeX={v=>`At ${(v*100).toFixed(0)}% false positives`}/>
+    <div className="table-wrap"><table><thead><tr><th>THRESHOLD RULE</th><th>METHOD</th><th>SENSITIVITY</th><th>SPECIFICITY</th></tr></thead><tbody>
+     {(['pooled','binary'] as const).filter(arm=>points[arm]).flatMap(arm=>{const p=points[arm],name=arm==='pooled'?'Proposed':'Binary';return [
+      <tr key={arm+'half'} className={arm==='pooled'?'proposed-row':''}><td><strong>Fixed 0.5</strong></td><td>{name}</td><td>{pct(p.at_half.sensitivity)}</td><td>{pct(p.at_half.specificity)}</td></tr>,
+      p.internal_threshold&&<tr key={arm+'internal'} className={arm==='pooled'?'proposed-row':''}><td><strong>Set on internal expert studies</strong> ({num(p.internal_threshold.applied_externally.threshold,2)})</td><td>{name}</td><td>{pct(p.internal_threshold.applied_externally.sensitivity)}</td><td>{pct(p.internal_threshold.applied_externally.specificity)}</td></tr>,
+      <tr key={arm+'roc'} className={arm==='pooled'?'proposed-row':''}><td><strong>Best at {target} specificity</strong> (from the external curve)</td><td>{name}</td><td>{pct(p.ranking.sensitivity_at_target_specificity)} ({range(p.ranking.sensitivity_interval,2)})</td><td>{target}</td></tr>]})}
+    </tbody></table></div>
+   </div>
+   <p className="panel-note">At 0.5 almost no injury is flagged, because external scores are low overall. The internal threshold of the proposed method does not carry over; the binary one does. Even with the best threshold, about one injury in three is caught at {target} specificity, so this output is a weak screen at this hospital. Dashed line: chance.</p></section>
+  <section className="panel"><div className="section-title"><div><h2>Adapting with a few labelled external exams</h2><p>{data.adaptation.repeats} random draws per size from the {data.exams} external exams; each draw is scored on every exam outside it.</p></div><span className="tag">EXPLORATORY</span></div>
+   <div className="validation-grid inner">
+    <LineChart title="AUC against number of labelled external exams" series={[curve('zero_shot','Zero-shot, no labels'),curve('kneews_outputs','Proposed + labels'),curve('from_scratch','From scratch')]} xLabel="Labelled external exams (log scale)" yLabel="AUC" xTicks={rows.map(r=>r.labelled_exams)} yTicks={[.5,.55,.6,.65,.7,.75]} logX snap describeX={v=>`${v} labelled exams`} formatY={v=>v.toFixed(3)}/>
+    <div className="table-wrap"><table><thead><tr><th>EXAMS</th><th>ZERO-SHOT</th><th>PROPOSED + LABELS</th><th>FROM SCRATCH</th><th>DRAWS PROPOSED HIGHER</th><th>THRESHOLD FROM THESE EXAMS: SENS. / SPEC.</th></tr></thead><tbody>
+     {rows.map(r=><tr key={r.labelled_exams}><td><strong>{r.labelled_exams}</strong></td><td>{num(r.methods.zero_shot.auc?.mean)}</td><td>{spread(r.methods.kneews_outputs.auc)}</td><td>{spread(r.methods.from_scratch.auc)}</td><td>{pct(r.kneews_minus_scratch_auc.share_of_draws_kneews_higher)}</td><td>{pct(r.calibrated_threshold.sensitivity?.mean)} / {pct(r.calibrated_threshold.specificity?.mean)}</td></tr>)}
+    </tbody></table></div>
+   </div>
+   <p className="panel-note">Zero-shot uses the proposed model unchanged. Proposed + labels fits a small model on its twelve outputs; from scratch fits the frozen image features directly. With few labels the weakly supervised model is the better starting point, and the unchanged model ranks best until about 320 labelled exams. Ten labelled exams are enough to set a threshold near {target} specificity. Brackets show the 2.5 to 97.5 percentile across draws, which is variation across label draws and not a population interval.</p></section>
+ </>;
+}
+
+function PerFinding({data}:{data:Validation['baselines']}){
+ const reference=data.reference_per_finding_auc;
+ if(!data.rows||!reference?.pooled)return null;
+ const rows=[{key:'pooled',name:ARM_NAMES.pooled,values:reference.pooled},...(reference.binary?[{key:'binary',name:ARM_NAMES.binary,values:reference.binary}]:[]),
+  ...data.rows.filter(r=>r.key!=='bce_control'&&r.per_finding_auc).map(r=>({key:r.key,name:r.name,values:r.per_finding_auc!}))];
+ const best=Object.fromEntries(FINDINGS.map(f=>[f,Math.max(...rows.map(r=>r.values?.[f]??0))]));
+ return <section className="panel"><div className="section-title"><div><h2>Per-finding AUC</h2><p>Where each method is strong or weak. Darker is higher; the best value in each column is outlined.</p></div></div>
+  <div className="table-wrap"><table className="heat-table"><thead><tr><th>METHOD</th>{FINDINGS.map(f=><th key={f}>{f.toUpperCase()}</th>)}</tr></thead><tbody>
+   {rows.map(r=><tr key={r.key} className={r.key==='pooled'?'proposed-row':''}><td><strong>{r.name}</strong></td>{FINDINGS.map(f=><HeatCell key={f} value={r.values?.[f]} best={r.values?.[f]===best[f]}/>)}</tr>)}
+  </tbody></table></div>
+  <p className="panel-note">Seed-ensemble AUC on the held-out expert studies. With 58 studies a single finding rests on few positive cases, so column differences are indicative only.</p></section>;
+}
+
+function Encoders({data}:{data:Validation['encoders']}){
+ if(!data.available||!data.encoders||!data.outcomes||!data.reference)return <section className="panel"><Unavailable title="Encoder benchmark not available"/></section>;
+ const any=data.outcomes.any_injury_vs_healthy,rupture=data.outcomes.complete_rupture_vs_healthy,reference=data.reference;
+ const describe=(i:Interval)=>!i||i.length!==2?{text:'—',tone:''}:i[1]<0?{text:'Better than deployed',tone:'better'}:i[0]>0?{text:'Worse than deployed',tone:'worse'}:{text:'No supported difference',tone:''};
+ return <section className="panel"><div className="section-title"><div><h2>Is the frozen image encoder the limit?</h2><p>The same supervised probe on the external dataset with the encoder swapped. Slice sampling, crop and pooling are unchanged.</p></div><span className="tag">EXPLORATORY</span></div>
+  <div className="table-wrap"><table><thead><tr><th>ENCODER</th><th>PRETRAINING</th><th>FEATURE SIZE</th><th>ANY ACL INJURY · AUC</th><th>DEPLOYED − ENCODER (AUC)</th><th>COMPLETE RUPTURE · AUC</th></tr></thead><tbody>
+   {Object.entries(data.encoders).map(([key,e])=>{const v=describe(any[key]?.reference_minus_arm_interval);return <tr key={key} className={key===reference?'proposed-row':''}><td><strong>{e.name}</strong></td><td>{e.pretraining}</td><td>{e.embedding_dimension}</td>
+    <td>{num(any[key]?.auc)} ({range(any[key]?.auc_interval)})</td><td>{key===reference?'Reference':<>{range(any[key]?.reference_minus_arm_interval)} <span className={`verdict ${v.tone}`}>{v.text}</span></>}</td><td>{num(rupture[key]?.auc)} ({range(rupture[key]?.auc_interval)})</td></tr>})}
+  </tbody></table></div>
+  {Object.keys(data.unavailable||{}).length>0&&<p className="panel-note">Not available on this machine: {Object.keys(data.unavailable!).join(', ')}.</p>}
+  <ul className="limit-list">{data.limits?.map(item=><li key={item}>{item}</li>)}</ul></section>;
+}
+
+function Explanations({data}:{data:Validation['attribution']}){
+ const [arm,setArm]=useState('pooled');
+ if(!data.available||!data.arms)return <section className="panel"><Unavailable title="Explanation studies not available"/></section>;
+ const current=data.arms[arm],slots=current.slots,evidence=data.slice_evidence;
+ const names:Record<string,string>={healthy:'Healthy',partial_injury:'Partial injury',complete_rupture:'Complete rupture'};
+ const matters=(i:number[]|undefined)=>!i?{text:'—',tone:''}:i[0]>0?{text:'Sequence matters',tone:'better'}:i[1]<0?{text:'Better without it',tone:'worse'}:{text:'No supported effect',tone:''};
+ return <>
+  <section className="panel"><div className="section-title"><div><h2>Which MRI sequences the model depends on</h2><p>Each sequence is shown alone, then hidden, on the {data.expert_studies} expert studies scored by models that never trained on them.</p></div>
+   <div className="segmented">{Object.keys(data.arms).map(key=><button key={key} className={key===arm?'selected':''} onClick={()=>setArm(key)}>{ARM_NAMES[key]||key}</button>)}</div></div>
+   <div className="audit-strip"><span>Macro AUC with every sequence: <strong>{num(current.full_macro_auc)}</strong></span><span>Attention is one weight per sequence, shared by all findings</span></div>
+   <div className="table-wrap"><table><thead><tr><th>SEQUENCE</th><th>EXPERT STUDIES WITH IT</th><th>MEAN ATTENTION</th><th>AUC WITH ONLY THIS SEQUENCE</th><th>AUC WITH IT HIDDEN</th><th>ALL − HIDDEN (AUC)</th></tr></thead><tbody>
+    {slots.map(slot=>{const v=matters(slot.full_minus_hidden?.macro_auc);return <tr key={slot.slot}><td><strong>{slot.name}</strong></td><td>{slot.expert_studies_with_slot}</td><td>{pct(slot.mean_attention_when_present)}</td><td>{num(slot.only_macro_auc)}</td><td>{num(slot.hidden_macro_auc)}</td>
+     <td>{range(slot.full_minus_hidden?.macro_auc)} <span className={`verdict ${v.tone}`}>{v.text}</span></td></tr>})}
+   </tbody></table></div>
+   <p className="panel-note">The signal sits in the fluid-sensitive sequences. An effect is called supported only when its paired bootstrap interval excludes zero. Alone: only the expert studies that have the sequence. Hidden: all expert studies; a study is left unchanged when the sequence is absent or is its only one.</p></section>
+  <section className="panel"><div className="section-title"><div><h2>AUC from one sequence alone, by finding</h2><p>Darker is higher. Last column: every sequence together.</p></div></div>
+   <div className="table-wrap"><table className="heat-table"><thead><tr><th>FINDING</th>{slots.map(slot=><th key={slot.slot}>{slot.name.toUpperCase()}</th>)}<th>ALL SEQUENCES</th></tr></thead><tbody>
+    {FINDINGS.map(f=><tr key={f}><td><strong>{f}</strong></td>{slots.map(slot=><HeatCell key={slot.slot} value={slot.only_per_finding_auc?.[f]}/>)}<HeatCell value={current.full_per_finding_auc[f]}/></tr>)}
+   </tbody></table></div>
+   <p className="panel-note">Sequences present in few expert studies (see the table above) give unstable values; a dash means a finding had only one class among those studies.</p></section>
+  {evidence&&<section className="panel"><div className="section-title"><div><h2>Slice-level explanation: tested and rejected</h2><p>Does the slice the model scores highest for ACL fall inside the ACL region marked by radiologists in the external dataset?</p></div><span className="tag">NEGATIVE RESULT</span></div>
+   <div className="audit-strip"><span>Top slice inside the marked region: <strong>{pct(evidence.all.centre_slice.hit_rate)}</strong></span><span>Expected by chance: <strong>{pct(evidence.all.centre_slice.chance_rate)}</strong></span><span>Difference interval: <strong>{range(evidence.all.centre_slice.hit_minus_chance_interval)}</strong></span><span>{evidence.all.volumes} volumes</span></div>
+   <div className="validation-grid inner">
+    <LineChart title="Mean single-slice ACL score by slice position and diagnosis" series={Object.entries(evidence.mean_score_by_position).map(([key,values])=>({key,name:names[key]||key,points:values.map((y,i)=>({x:i+1,y}))}))} xLabel="Sampled slice position (1 and 16 are the edges of the knee)" yLabel="Mean ACL score" xTicks={[1,4,7,10,13,16]} yTicks={[0,.1,.2,.3,.4]} snap={false} formatX={v=>v.toFixed(0)} describeX={v=>`Position ${v.toFixed(1)}`}/>
+    <div className="table-wrap"><table><thead><tr><th>DIAGNOSIS</th><th>VOLUMES</th><th>TOP SLICE IN REGION</th><th>CHANCE</th><th>SLICES FROM REGION CENTRE: TOP / AVERAGE</th></tr></thead><tbody>
+     {Object.entries(evidence.by_diagnosis).map(([key,row])=><tr key={key}><td><strong>{names[key]||key}</strong></td><td>{row.volumes}</td><td>{pct(row.centre_slice.hit_rate)}</td><td>{pct(row.centre_slice.chance_rate)}</td><td>{num(row.distance_slices.top_position,1)} / {num(row.distance_slices.any_position,1)}</td></tr>)}
+    </tbody></table></div>
+   </div>
+   <p className="panel-note">The highest scores sit near the edges of the knee, not at the ligament, and less often in the marked region than chance. Injured knees score higher at every position, so the ACL output reflects knee-wide appearance, not the ligament slice. For this reason the Clinical screen shows sequence-level explanations only and no key slice. {evidence.note}</p></section>}
+ </>;
+}
+
 export function ValidationPanels(){
  const [data,setData]=useState<Validation|null>(null),[error,setError]=useState(''),[view,setView]=useState('External validation');
  useEffect(()=>{let active=true;getJSON<Validation>('/validation').then(d=>{if(active)setData(d)}).catch(e=>{if(active)setError((e as Error).message)});return()=>{active=false}},[]);
  if(error)return <div role="alert" className="alert error">{error}</div>;
  if(!data)return <section className="panel"><div className="empty"><p>Loading saved validation results…</p></div></section>;
  return <>
-  <div className="validation-bar"><div className="segmented">{['External validation','State-of-the-art comparison','Method depth'].map(name=><button key={name} className={name===view?'selected':''} onClick={()=>setView(name)}>{name}</button>)}</div><span className="status">{data.status}</span></div>
-  {view==='External validation'&&<External data={data.external}/>}
-  {view==='State-of-the-art comparison'&&<Baselines data={data.baselines}/>}
+  <div className="validation-bar"><div className="segmented">{['External validation','State-of-the-art comparison','Method depth','Explanations'].map(name=><button key={name} className={name===view?'selected':''} onClick={()=>setView(name)}>{name}</button>)}</div><span className="status">{data.status}</span></div>
+  {view==='External validation'&&<><External data={data.external}/><Transfer data={data.transfer}/></>}
+  {view==='State-of-the-art comparison'&&<><Baselines data={data.baselines}/><PerFinding data={data.baselines}/><Encoders data={data.encoders}/></>}
   {view==='Method depth'&&<Depth data={data.depth}/>}
+  {view==='Explanations'&&<Explanations data={data.attribution}/>}
  </>;
 }

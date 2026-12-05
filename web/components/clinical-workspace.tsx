@@ -1,6 +1,6 @@
 'use client';
 import {useCallback,useEffect,useState} from 'react';
-import {AlertTriangle,CheckCircle2,CircleHelp,FileText,Layers,Play,Printer,ShieldAlert,Upload} from 'lucide-react';
+import {AlertTriangle,CheckCircle2,ChevronDown,ChevronUp,CircleHelp,FileText,Globe,Layers,Play,Printer,ShieldAlert,Upload} from 'lucide-react';
 import {getJSON} from '../lib/api';
 import {Protocol} from './external-predictions';
 
@@ -8,9 +8,12 @@ type Series={id:string;plane:string;format:string;metadata:Record<string,unknown
 type Finding={finding:string;probability:number;seed_min:number;seed_max:number;review_required:boolean;reasons:string[]};
 type Reference={finding:string;auc:number|null;brier:number;expert_positives:number;expert_n:number};
 type Result={findings:Finding[];final_model_id:string;reference_performance:{macro_auc:number;per_finding:Reference[];source:string}|null;
- feature_provenance:{sources:{slot:number;series_id:string}[];errors:{series_id:string;error:string}[]};policy:{lower:number;upper:number}};
+ feature_provenance:{sources:{slot:number;series_id:string}[];errors:{series_id:string;error:string}[]};policy:{lower:number;upper:number};explanation?:Explanation};
+type Explanation={sequences:{slot:number;name:string;attention:number;series_id:string|null;change_when_hidden:Record<string,number>|null}[];single_sequence:boolean;note:string};
+type Cohort={probability:number;share_of_healthy_exams_scored_lower:number;share_of_injured_exams_scored_lower:number;healthy_exams:number;injured_exams:number;note:string};
 type Job={id:string;status:string;progress:number;message:string;error:string|null;result:Result|Record<string,never>;created_at:string};
-type Case={id:string;split:string;source:string;original_name:string|null;series:Series[];latest_job:Job|null};
+type Case={id:string;split:string;source:string;original_name:string|null;series:Series[];latest_job:Job|null;external_dataset?:string|null;
+ reference?:{finding:string;diagnosis:string;injured:boolean;source:string}|null;cohort?:Cohort|null};
 type ModelInfo={available:boolean;reason?:string;id?:string;training_studies?:number;expert_target_studies?:number;seeds?:number[];
  review_policy?:{lower:number;upper:number;max_seed_range:number};reference_performance?:{macro_auc:number}|null};
 
@@ -45,7 +48,21 @@ function Viewer({series}:{series:Series[]}){
   <div className="slice-controls"><span>Slice {slice+1} / {volume?.shape[axis]||'—'}</span><input aria-label="Slice" type="range" min={0} max={(volume?.shape[axis]||1)-1} value={slice} onChange={e=>setSlice(Number(e.target.value))}/></div></section>;
 }
 
+/** Sequence-level explanation of one finding: how far its probability moves when each sequence is hidden. */
+function Why({finding,explanation}:{finding:string;explanation:Explanation|undefined}){
+ if(!explanation)return <div className="why"><p>No explanation was stored with this analysis. Re-analyse the study to compute it.</p></div>;
+ if(explanation.single_sequence)return <div className="why"><p>This study has a single sequence ({explanation.sequences[0]?.name}), so there is no other sequence to compare against. The prediction rests on that sequence alone.</p></div>;
+ const rows=explanation.sequences.map(s=>({name:s.name,change:(s.change_when_hidden?.[finding]??0)*100,attention:s.attention})).sort((a,b)=>Math.abs(b.change)-Math.abs(a.change));
+ const scale=Math.max(5,...rows.map(r=>Math.abs(r.change)));
+ return <div className="why"><div className="why-head"><span>Sequence</span><span>Lowers ← effect on this finding → raises</span><span>Change</span></div>
+  {rows.map(r=><div className="why-row" key={r.name} title={`Attention weight ${(r.attention*100).toFixed(0)}%`}><span>{r.name}</span>
+   <div className="why-track"><i className={r.change>=0?'raise':'lower'} style={r.change>=0?{left:'50%',width:r.change/scale*50+'%'}:{right:'50%',width:-r.change/scale*50+'%'}}/></div>
+   <strong>{r.change>=0?'+':'−'}{Math.abs(r.change).toFixed(1)} pts</strong></div>)}
+  <p>Each bar is the probability with every sequence minus the probability with that sequence hidden. It describes what the model used, not where the abnormality is.</p></div>;
+}
+
 function Findings({result}:{result:Result}){
+ const [open,setOpen]=useState('');
  const lower=result.policy?.lower??0.2,upper=result.policy?.upper??0.8;
  const byName=Object.fromEntries(result.findings.map(f=>[f.finding,f]));
  const refs=Object.fromEntries((result.reference_performance?.per_finding||[]).map(r=>[r.finding,r]));
@@ -59,7 +76,7 @@ function Findings({result}:{result:Result}){
   {result.feature_provenance?.errors?.length>0&&<div className="alert error">Some sequences could not be processed: {result.feature_provenance.errors.map(e=>e.error).join('; ')}</div>}
   {GROUPS.map(([group,names])=><section className="panel finding-group" key={group}><h2>{group}</h2>
    {names.map(name=>{const f=byName[name];if(!f)return null;const v=verdict(f,lower,upper),Icon=v.icon,r=reliability(refs[name]?.auc);
-    return <div className={'clinical-finding '+v.key} key={name}>
+    return <div key={name}><div className={'clinical-finding '+v.key}>
      <div className="cf-name"><Icon size={17}/><div><strong>{NAMES[name]||name}</strong><small>{v.label}</small></div></div>
      <div className="cf-bar" aria-label={`${name} probability ${(f.probability*100).toFixed(0)} percent`}>
       <div className="band" style={{left:lower*100+'%',width:(upper-lower)*100+'%'}}/>
@@ -68,7 +85,8 @@ function Findings({result}:{result:Result}){
      </div>
      <div className="cf-value">{(f.probability*100).toFixed(0)}%<small>{(f.seed_min*100).toFixed(0)}–{(f.seed_max*100).toFixed(0)}%</small></div>
      <div className={'cf-reliability '+r.cls} title="Cross-validated performance of this method for this finding on 58 expert-labelled studies">{r.label}</div>
-    </div>})}
+     <button className="why-button" aria-expanded={open===name} onClick={()=>setOpen(open===name?'':name)}>Why {open===name?<ChevronUp size={13}/>:<ChevronDown size={13}/>}</button>
+    </div>{open===name&&<Why finding={name} explanation={result.explanation}/>}</div>})}
   </section>)}
   <p className="panel-note clinical-legend">Dot = model probability. Thin bar = spread across the 3 model seeds (training variability, not a confidence interval). Shaded zone = {lower*100}–{upper*100}% indeterminate band where the system abstains.
    Reliability = cross-validated AUC of this method for that finding on 58 expert-labelled studies{result.reference_performance?` (macro AUC ${result.reference_performance.macro_auc.toFixed(2)})`:''}. The deployed model was refit on all studies and has no independent test result.</p>
@@ -92,13 +110,16 @@ export function ClinicalWorkspace(){
    <section className="panel case-list"><div className="section-title"><div><h2>Cases</h2><p>Held-out example studies and your uploads</p></div></div>
     <label className="upload-button clinical-upload"><Upload size={15}/> Upload MRI (DICOM ZIP / NIfTI)<input type="file" accept=".zip,.nii,.gz" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)upload(f);e.target.value=''}}/></label>
     {cases.map(c=><button key={c.id} className={'case-item'+(c.id===selected?' active':'')} onClick={()=>setSelected(c.id)}>
-     <strong>{c.original_name||'Study '+short(c.id)}</strong><small>{c.split==='test'?'Example test study':'Uploaded'} · {c.series.length} sequence{c.series.length===1?'':'s'}</small>
+     <strong>{c.original_name||'Study '+short(c.id)}</strong><small>{c.split==='test'?'Example test study':c.external_dataset?'External hospital · '+c.external_dataset:'Uploaded'} · {c.series.length} sequence{c.series.length===1?'':'s'}</small>
      <span className={'status'+(c.latest_job?.status==='completed'?' success':'')}>{c.latest_job?c.latest_job.status:'Not analysed'}</span></button>)}
     {model?.available&&<div className="model-card"><h3>Deployed model</h3><p>Noise-aware pooled model · {model.seeds?.length}-seed ensemble · trained on {model.training_studies?.toLocaleString()} studies ({model.expert_target_studies} expert-labelled)</p>
      {model.reference_performance&&<p>Cross-validated macro AUC {model.reference_performance.macro_auc.toFixed(2)} on 58 expert studies</p>}<small>{model.id}</small></div>}
    </section>
    <div>{!current?<section className="panel"><div className="empty"><Layers size={30}/><p>Select or upload a case.</p></div></section>:<>
-    <div className="study-heading"><h2>{current.original_name||'Study '+short(current.id)}</h2><span className="status">{current.split==='test'?'Example test · never used in training':'External upload'}</span></div>
+    <div className="study-heading"><h2>{current.original_name||'Study '+short(current.id)}</h2><span className="status">{current.split==='test'?'Example test · never used in training':current.external_dataset?'External hospital · never used in training':'External upload'}</span></div>
+    {current.reference&&<section className="panel reference-card"><Globe size={18}/><div><h2>Reference diagnosis: {current.reference.diagnosis}</h2>
+     <p>{current.reference.source}. The model never saw this label or any exam from this hospital.</p>
+     {current.cohort&&<p className="cohort"><strong>Model {current.cohort.probability>=0.5?'agrees on injury':current.reference.injured?'does not flag the injury at 0.5':'agrees: no injury flagged'}.</strong> ACL probability {(current.cohort.probability*100).toFixed(0)}%, higher than {(current.cohort.share_of_healthy_exams_scored_lower*100).toFixed(0)}% of the {current.cohort.healthy_exams} healthy and {(current.cohort.share_of_injured_exams_scored_lower*100).toFixed(0)}% of the {current.cohort.injured_exams} injured exams in this external dataset. Scores at this hospital are low overall, so the position among its exams says more than the 0.5 line.</p>}</div></section>}
     <Viewer key={current.id} series={current.series}/>
     {needsProtocol&&<section className="panel"><div className="section-title"><div><h2>Confirm sequence details</h2><p>Required before analysis: plane, fluid sensitivity and knee side for every sequence.</p></div></div>{current.series.map(s=><Protocol key={s.id} series={s} onSaved={load}/>)}</section>}
     <section className="panel analyze-bar"><div><h2>AI analysis</h2><p>{running?`${job?.message||'Queued'} · ${Math.round((job?.progress||0)*100)}%`:job?.status==='failed'?`Failed: ${job.error}`:result?`Analysed ${new Date(job!.created_at).toLocaleString()}`:'Encodes each sequence and applies the deployed model (about 10–30 seconds).'}</p>
