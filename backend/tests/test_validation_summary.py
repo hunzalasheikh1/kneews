@@ -60,3 +60,46 @@ def test_new_sections_are_unavailable_until_run_and_trimmed_when_present(tmp_pat
     slots = out['attribution']['arms']['pooled']['slots']
     assert 'only_macro_auc' not in slots[0] and slots[1]['full_minus_hidden']['macro_auc'] == [.01, .05] and slots[1]['studies_changed'] == 56
     assert out['attribution']['slice_evidence']['all']['volumes'] == 9
+
+
+def test_trust_section_reads_a_real_latent_truth_run(tmp_path):
+    from app.research.latent_truth import run_latent_truth
+    from app.research.simulation import run_simulation
+    from test_latent_truth import make_experiment
+    root, _ = make_experiment(tmp_path); artifacts = tmp_path / 'artifacts'
+    assert summarize(artifacts, 'exp')['trust'] == dict(available=False)
+    run_latent_truth(root, artifacts / 'trust_v2' / 'exp', iterations=5)
+    out = summarize(artifacts, 'exp')['trust']
+    assert out['available'] and {a['key'] for a in out['arms']} >= {'forward', 'forward_style', 'pooled_decompressed'}
+    forward = [a for a in out['arms'] if a['key'] == 'forward'][0]
+    assert set(forward['minus_pooled']) == {'brier', 'macro_auc'} and len(forward['calibration_slope_interval']) == 2
+    assert [a for a in out['arms'] if a['key'] == 'pooled'][0]['minus_pooled'] is None
+    assert out['target_quality']['registered_target']['minus_registered'] is None
+    assert out['target_quality']['fused_style']['minus_registered']['brier'] is not None
+    assert out['external'] is None and out['simulation'] is None and out['recalibration'] is None
+    from app.research.latent_truth import recalibration_study
+    recalibration_study(root, artifacts / 'trust_v2' / 'exp', iterations=5, log=lambda _: None)
+    recalibrated = {a['key']: a for a in summarize(artifacts, 'exp')['trust']['recalibration']['arms']}
+    assert recalibrated['pooled']['minus_pooled'] is None and set(recalibrated['forward']['minus_pooled']) == {'brier', 'macro_auc'}
+    assert recalibrated['forward']['fitted_slope']['fits'] == 4 and set(recalibrated['forward']['before']) == {'macro_auc', 'worst_finding_auc', 'brier', 'ece'}
+    from app.research.latent_truth import followup_study
+    assert summarize(artifacts, 'exp')['trust']['followup'] is None
+    followup_study(root, artifacts / 'trust_v2' / 'exp', iterations=5, log=lambda _: None)
+    followup = summarize(artifacts, 'exp')['trust']['followup']
+    assert followup['beyond_report_within_fold']['registered_target']['all_states']['concordance'] == 0.5
+    from app.research.latent_truth import worklist_check
+    assert summarize(artifacts, 'exp')['trust']['worklist_check'] is None
+    worklist_check(root, artifacts / 'trust_v2' / 'exp')
+    checked = summarize(artifacts, 'exp')['trust']['worklist_check']
+    assert len(checked['omitted']) == 12 and {row['verdict'] for row in checked['omitted']} <= {'held_up', 'weak', 'not_held', 'too_few', 'not_checked'}
+    assert followup['target_quality']['registered_target']['minus_registered'] is None and followup['target_quality']['fused_style_recalibrated']['minus_registered']
+    run_simulation(root, artifacts / 'simulation' / 'exp', workers=1, omission_shifts=(0.0,), site_spreads=(0.0,), expert_sizes=(24,),
+                   replicates=1, epochs=1, methods=('oracle', 'binary', 'pooled', 'forward', 'forward_style'))
+    out = summarize(artifacts, 'exp')['trust']
+    assert out['simulation']['cells'][0]['methods']['forward']['macro_auc']['replicates'] == 1 and 'module_sha256' not in out['simulation']
+    assert out['simulation_recalibrated'] is None
+    run_simulation(root, artifacts / 'simulation' / 'exp' / 'recalibrated', workers=1, omission_shifts=(0.0,), site_spreads=(0.0,), expert_sizes=(24,),
+                   replicates=1, epochs=1, methods=('oracle', 'pooled'), recalibrate=True)
+    out = summarize(artifacts, 'exp')['trust']
+    assert 'pooled_recalibrated' in out['simulation_recalibrated']['cells'][0]['methods'] and 'pooled_recalibrated' not in out['simulation']['cells'][0]['methods']
+    json.dumps(out, allow_nan=False)   # the browser refuses NaN

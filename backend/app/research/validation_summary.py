@@ -109,6 +109,53 @@ def encoders(saved):
                                                                 'bootstrap', 'limits', 'control_max_difference_from_deployed_embeddings')})
 
 
+SIMULATION_KEYS = ('truth', 'studies', 'omission_shifts', 'site_spreads', 'expert_sizes', 'replicates', 'methods', 'cells', 'checks', 'note')
+
+
+def trust(saved, external_check, simulation, recalibration=None, followup=None, simulation_recalibrated=None, worklist_check=None):
+    """Latent-truth study of the reliability estimator (AMENDMENT-009): theory check, forward arms, omission detection."""
+    if saved is None:
+        return dict(available=False)
+    arms = []
+    for key, entry in saved['arms'].items():
+        ensemble = entry['seed_ensemble']
+        arms.append(dict(key=key, **_metrics(ensemble), calibration_slope=ensemble['calibration']['slope'],
+                         calibration_slope_interval=ensemble.get('calibration_slope_interval'),
+                         per_seed_brier=[s['brier'] for s in entry['per_seed']], per_seed_macro_auc=[s['macro_auc'] for s in entry['per_seed']],
+                         minus_pooled=_interval(entry['arm_minus_pooled']) if 'arm_minus_pooled' in entry else None,
+                         minus_binary=_interval(entry['arm_minus_binary']) if 'arm_minus_binary' in entry else None))
+    quality = {name: dict(macro_auc=row['macro_auc'], brier=row['brier'], log_loss=row['log_loss'],
+                          minus_registered=_interval(row['score_minus_registered_target']) if 'score_minus_registered_target' in row else None)
+               for name, row in saved['target_quality'].items()}
+    output = dict(available=True, expert_studies=saved['expert_studies'], independent_groups=saved['independent_groups'], studies=saved['studies'],
+                  seeds=saved['seeds'], control=saved['control'], arms=arms, theory=saved['theory'], beyond_report=saved['beyond_report'],
+                  target_quality=quality, detection=saved['detection'], atlas=saved['omission_atlas'], estimates=saved['estimates'],
+                  site_shortcut=saved['site_shortcut'], reporting_habit=saved['reporting_habit'],
+                  external=None, simulation=None, recalibration=None, followup=None, simulation_recalibrated=None, worklist_check=None)
+    if external_check is not None:
+        output['external'] = dict(outcomes=external_check['outcomes'], operating_points=external_check['operating_points'],
+                                  volumes=external_check['volumes'], exams=external_check['exams'], note=external_check['note'])
+    if worklist_check is not None:
+        from .second_look import verdict
+        output['worklist_check'] = {kind: [dict(row, verdict=verdict(row)) for row in worklist_check[kind]] for kind in ('omitted', 'unconfirmed')}
+    if followup is not None:
+        output['followup'] = dict(note=followup['note'], beyond_report_within_fold=followup['beyond_report_within_fold'], detection=followup['detection'],
+                                  target_quality={name: dict(macro_auc=row['macro_auc'], brier=row['brier'], log_loss=row['log_loss'],
+                                                             minus_registered=_interval(row['score_minus_registered_target']) if 'score_minus_registered_target' in row else None)
+                                                  for name, row in followup['target_quality'].items()})
+    if recalibration is not None:
+        output['recalibration'] = dict(note=recalibration['note'], arms=[
+            dict(key=key, **_metrics(entry['seed_ensemble']), calibration_slope=entry['seed_ensemble']['calibration']['slope'],
+                 before=_metrics(entry['before']), fitted_slope=entry['fitted_slope'],
+                 minus_pooled=_interval(entry['arm_minus_recalibrated_pooled']) if 'arm_minus_recalibrated_pooled' in entry else None)
+            for key, entry in recalibration['arms'].items()])
+    if simulation is not None:
+        output['simulation'] = {key: simulation[key] for key in SIMULATION_KEYS}
+    if simulation_recalibrated is not None:
+        output['simulation_recalibrated'] = {key: simulation_recalibrated[key] for key in SIMULATION_KEYS}
+    return output
+
+
 def summarize(artifact_root, experiment_id):
     root = Path(artifact_root)
     return dict(experiment_id=experiment_id,
@@ -118,4 +165,9 @@ def summarize(artifact_root, experiment_id):
                 transfer=transfer(_load(root / 'external' / 'kneemri' / 'transfer.json')),
                 attribution=attribution(_load(root / 'attribution' / experiment_id / 'results.json')),
                 encoders=encoders(_load(root / 'external' / 'kneemri' / 'encoders.json')),
-                status='Post-outcome exploratory extensions (AMENDMENT-007 and AMENDMENT-008). The registered primary comparison is unchanged.')
+                trust=trust(_load(root / 'trust_v2' / experiment_id / 'results.json'), _load(root / 'trust_v2' / experiment_id / 'external.json'),
+                            _load(root / 'simulation' / experiment_id / 'results.json'), _load(root / 'trust_v2' / experiment_id / 'recalibration.json'),
+                            _load(root / 'trust_v2' / experiment_id / 'followup.json'),
+                            _load(root / 'simulation' / experiment_id / 'recalibrated' / 'results.json'),
+                            _load(root / 'trust_v2' / experiment_id / 'worklist_check.json')),
+                status='Post-outcome exploratory extensions (AMENDMENT-007 to AMENDMENT-009). The registered primary comparison is unchanged.')

@@ -382,3 +382,16 @@ def validation():
     try:experiment_id=final_model_root().name
     except ValueError as exc:raise HTTPException(404,str(exc))
     return summarize(settings.artifact_root,experiment_id)
+
+
+@app.get('/api/second-look')
+def second_look(kind:Literal['omitted','unconfirmed']='omitted',finding:str|None=None,language:str|None=None,limit:int=Query(50,ge=1,le=200),checked_only:bool=False):
+    """Report-only studies whose report and images disagree, ranked by the latent-truth model (AMENDMENT-009)."""
+    from .research.inference import final_model_root
+    from .research.second_look import worklist
+    try:root=settings.artifact_root/'trust_v2'/final_model_root().name
+    except ValueError as exc:raise HTTPException(404,str(exc))
+    if not (root/'cells.npz').exists() or not (root/'results.json').exists():
+        raise HTTPException(404,'The latent-truth study has not been run for the deployed experiment')
+    try:return worklist(root,kind,finding or None,language or None,limit,checked_only)
+    except ValueError as exc:raise HTTPException(422,str(exc))
