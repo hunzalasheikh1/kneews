@@ -53,3 +53,20 @@ def test_nifti_uses_only_its_confirmed_acquisition_slot(tmp_path):
     assert mask.tolist()==[False,False,False,True,False,False]
     assert not features[~mask].any() and features[mask].any()
     assert metadata['sources'][0]['laterality']=='R' and not metadata['errors']
+
+
+def test_slice_embeddings_average_to_the_slot_feature_and_map_to_stored_slices(tmp_path):
+    nib.save(nib.Nifti1Image(np.arange(11*9*9,dtype=np.float32).reshape(11,9,9),np.eye(4)),tmp_path/'volume.nii')
+    encoder=FrozenEncoder.__new__(FrozenEncoder)
+    encoder.config=dict(samples=3,size=8,field_mm=8);encoder.signature='fixture'
+    encoder.model=SimpleNamespace(config=SimpleNamespace(hidden_size=1))
+    encoder.encode_slices=lambda triplets:np.stack([triplets.mean((1,2,3)),triplets.max((1,2,3))],1).astype(np.float32)
+    make=lambda side:SimpleNamespace(id='nifti-'+side,plane='Sagittal',format='nifti',relative_path='volume.nii',
+                                    metadata_json=dict(fluid_sensitive=True,laterality=side,protocol_reviewed=True))
+    left={};features,mask,_=encoder.study([make('L')],tmp_path,slices=left)
+    assert list(left)==[1] and left[1]['series_id']=='nifti-L' and left[1]['axis']==0
+    assert left[1]['indices']==[1,5,9]  # middle 80% of 11 slices
+    assert np.allclose(features[1],left[1]['embeddings'].mean(0))
+    right={};encoder.study([make('R')],tmp_path,slices=right)
+    assert right[1]['indices']==[9,5,1]  # the mirrored right knee maps back to the stored slice order
+    assert right[1]['embeddings'][0,0]>right[1]['embeddings'][2,0]  # first sample comes from the high-index slices

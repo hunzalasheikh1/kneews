@@ -332,6 +332,29 @@ def final_model(db:Session=Depends(session)):
                 reference_performance=reference_performance(db,config['parent_experiment_id']),
                 independent_evaluation_available=False,clinically_validated=False)
 
+@lru_cache(maxsize=1)
+def external_cohort_scores():
+    """Deployed-model ACL scores of the external healthy and injured exams, saved by the external validation."""
+    path=settings.artifact_root/'external'/'kneemri'/'predictions-primary.npz'
+    if not path.exists():return None
+    import numpy as np
+    with np.load(path,allow_pickle=False) as saved:
+        if 'final_pooled' not in saved.files:return None
+        return saved['final_pooled'][saved['diagnosis']==0],saved['final_pooled'][saved['diagnosis']>0]
+
+
+def external_cohort_context(meta,job):
+    """Where an external demonstration case's ACL score sits among the scores of its own cohort."""
+    if meta.get('external_dataset')!='KneeMRI' or job is None or job.status!='completed':return None
+    scores=external_cohort_scores();findings=(job.result or {}).get('findings') or []
+    acl=next((f['probability'] for f in findings if f.get('finding')=='ACL'),None)
+    if scores is None or acl is None:return None
+    healthy,injured=scores
+    return dict(finding='ACL',probability=acl,share_of_healthy_exams_scored_lower=float((healthy<acl).mean()),
+                share_of_injured_exams_scored_lower=float((injured<acl).mean()),healthy_exams=len(healthy),injured_exams=len(injured),
+                note='Position of this exam among the 917 KneeMRI volumes scored by the same deployed model. The case itself is one of them.')
+
+
 @app.get('/api/clinical/studies')
 def clinical_studies(db:Session=Depends(session)):
     """Studies eligible for final-model prediction: held-out example tests and external uploads."""
@@ -343,7 +366,32 @@ def clinical_studies(db:Session=Depends(session)):
     out=[]
     for s in rows:
         j=latest.get(s.id)
+        meta=s.metadata_json or {}
         out.append(dict(id=s.id,split=s.split,source=s.source,series=[dict(id=x.id,plane=x.plane,format=x.format,metadata=x.metadata_json) for x in s.series],
-                        original_name=(s.metadata_json or {}).get('original_name'),
+                        original_name=meta.get('original_name'),external_dataset=meta.get('external_dataset'),reference=meta.get('reference'),
+                        cohort=external_cohort_context(meta,j),
                         latest_job=dict(id=j.id,status=j.status,progress=j.progress,message=j.message,error=j.error,result=j.result,created_at=j.created_at) if j else None))
     return out
+
+
+@app.get('/api/validation')
+def validation():
+    """Saved post-defence extension results: matched baselines, depth studies and external validation."""
+    from .research.inference import final_model_root
+    from .research.validation_summary import summarize
+    try:experiment_id=final_model_root().name
+    except ValueError as exc:raise HTTPException(404,str(exc))
+    return summarize(settings.artifact_root,experiment_id)
+
+
+@app.get('/api/second-look')
+def second_look(kind:Literal['omitted','unconfirmed']='omitted',finding:str|None=None,language:str|None=None,limit:int=Query(50,ge=1,le=200),checked_only:bool=False):
+    """Report-only studies whose report and images disagree, ranked by the latent-truth model (AMENDMENT-009)."""
+    from .research.inference import final_model_root
+    from .research.second_look import worklist
+    try:root=settings.artifact_root/'trust_v2'/final_model_root().name
+    except ValueError as exc:raise HTTPException(404,str(exc))
+    if not (root/'cells.npz').exists() or not (root/'results.json').exists():
+        raise HTTPException(404,'The latent-truth study has not been run for the deployed experiment')
+    try:return worklist(root,kind,finding or None,language or None,limit,checked_only)
+    except ValueError as exc:raise HTTPException(422,str(exc))
