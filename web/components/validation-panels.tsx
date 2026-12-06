@@ -3,12 +3,13 @@ import {useEffect,useState} from 'react';
 import {FlaskConical,Globe,Layers,Microscope,ShieldCheck} from 'lucide-react';
 import {getJSON} from '../lib/api';
 import {HeatCell,LineChart} from './validation-charts';
+import {TrustPanels,type Trust} from './trust-panels';
 
 type Four={macro_auc:number;worst_finding_auc:number;brier:number;ece:number};
 type Interval=number[]|null|undefined;
 type BaselineRow={key:string;name:string;reference:string|null;seed_ensemble:Four;per_finding_auc?:Record<string,number|null>|null;per_seed_macro_auc:number[];pooled_minus_baseline:{brier:Interval;macro_auc:Interval}};
 type ExternalArm={n:number;positives:number;auc:number;brier:number;ece:number;mean_probability:number;sensitivity_at_half:number|null;specificity_at_half:number|null;auc_interval?:number[];brier_interval?:number[];reference_minus_arm_interval?:number[];reference_minus_arm_brier_interval?:number[]};
-type Validation={experiment_id:string;status:string;
+type Validation={experiment_id:string;status:string;trust:Trust;
  baselines:{available:boolean;rows?:BaselineRow[];reference?:Record<string,Four>;reference_per_finding_auc?:Record<string,Record<string,number|null>|null>;protocol?:string;control_max_difference?:number;expert_studies?:number;seeds?:number[]};
  depth:{available:boolean;reference?:Record<string,Four>;pooling?:(Four&{pooling:number|string;registered:boolean})[];pooling_note?:string;
   efficiency?:{expert_studies_for_reliability:number;all_available:boolean;repeats:number;macro_auc:{mean:number;sd:number};brier:{mean:number;sd:number};ece:{mean:number;sd:number}}[];efficiency_note?:string;
@@ -218,12 +219,13 @@ function Explanations({data}:{data:Validation['attribution']}){
 }
 
 export function ValidationPanels(){
- const [data,setData]=useState<Validation|null>(null),[error,setError]=useState(''),[view,setView]=useState('External validation');
+ const [data,setData]=useState<Validation|null>(null),[error,setError]=useState(''),[view,setView]=useState('Label-trust model');
  useEffect(()=>{let active=true;getJSON<Validation>('/validation').then(d=>{if(active)setData(d)}).catch(e=>{if(active)setError((e as Error).message)});return()=>{active=false}},[]);
  if(error)return <div role="alert" className="alert error">{error}</div>;
  if(!data)return <section className="panel"><div className="empty"><p>Loading saved validation results…</p></div></section>;
  return <>
-  <div className="validation-bar"><div className="segmented">{['External validation','State-of-the-art comparison','Method depth','Explanations'].map(name=><button key={name} className={name===view?'selected':''} onClick={()=>setView(name)}>{name}</button>)}</div><span className="status">{data.status}</span></div>
+  <div className="validation-bar"><div className="segmented">{['Label-trust model','External validation','State-of-the-art comparison','Method depth','Explanations'].map(name=><button key={name} className={name===view?'selected':''} onClick={()=>setView(name)}>{name}</button>)}</div><span className="status">{data.status}</span></div>
+  {view==='Label-trust model'&&<TrustPanels data={data.trust}/>}
   {view==='External validation'&&<><External data={data.external}/><Transfer data={data.transfer}/></>}
   {view==='State-of-the-art comparison'&&<><Baselines data={data.baselines}/><PerFinding data={data.baselines}/><Encoders data={data.encoders}/></>}
   {view==='Method depth'&&<Depth data={data.depth}/>}
