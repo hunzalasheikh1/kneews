@@ -100,6 +100,7 @@ export function ClinicalWorkspace(){
  const current=cases.find(c=>c.id===selected),job=current?.latest_job,running=!!job&&['queued','running'].includes(job.status);
  const result=job?.status==='completed'&&'findings' in (job.result||{})?job.result as Result:null;
  const needsProtocol=current?.split==='external'&&current.series.some(s=>!s.metadata.protocol_reviewed);
+ async function reset(){setBusy(true);setError('');try{await getJSON('/clinical/reset',{method:'POST'});await load()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function analyze(){if(!current)return;setBusy(true);setError('');try{await getJSON('/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'infer',model:'final',study_id:current.id})});await load()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function upload(file:File){setBusy(true);setError('');try{const form=new FormData();form.append('file',file);const r=await getJSON<{study_ids:string[]}>('/uploads',{method:'POST',body:form});await load();if(r.study_ids[0])setSelected(r.study_ids[0])}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  return <div className="clinical">
@@ -107,7 +108,7 @@ export function ClinicalWorkspace(){
   {error&&<div className="alert error" role="alert">{error}<button onClick={()=>setError('')}>Dismiss</button></div>}
   {model&&!model.available&&<div className="alert error">No deployed model: {model.reason}</div>}
   <div className="clinical-grid">
-   <section className="panel case-list"><div className="section-title"><div><h2>Cases</h2><p>Held-out example studies and your uploads</p></div></div>
+   <section className="panel case-list"><div className="section-title"><div><h2>Cases</h2><p>Example scans stored on the server, and your uploads. Pick one and press Analyse.</p></div><button className="text-button" disabled={busy} title="Forget finished analyses so they can be run again" onClick={reset}>Clear results</button></div>
     <label className="upload-button clinical-upload"><Upload size={15}/> Upload MRI (DICOM ZIP / NIfTI)<input type="file" accept=".zip,.nii,.gz" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)upload(f);e.target.value=''}}/></label>
     {cases.map(c=><button key={c.id} className={'case-item'+(c.id===selected?' active':'')} onClick={()=>setSelected(c.id)}>
      <strong>{c.original_name||'Study '+short(c.id)}</strong><small>{c.split==='test'?'Example test study':c.external_dataset?'External hospital · '+c.external_dataset:'Uploaded'} · {c.series.length} sequence{c.series.length===1?'':'s'}</small>

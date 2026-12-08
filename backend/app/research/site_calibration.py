@@ -97,6 +97,18 @@ def kneemri_check(artifact_root, target=0.90):
     return _kneemri(str(path), path.stat().st_mtime_ns, round(target, 2))
 
 
+def example_scans(artifact_root, exams=40, seed=SEED):
+    """Model scores and reference labels of `exams` randomly drawn KneeMRI exams (both classes present)."""
+    path = Path(artifact_root) / 'external' / 'kneemri' / 'predictions-primary.npz'
+    if not path.exists():
+        raise ValueError('The external validation has not been run')
+    with np.load(path, allow_pickle=False) as saved:
+        scores = saved[SCORE if SCORE in saved.files else 'pooled']; diagnosis = saved['diagnosis']; ids = saved['ids']
+    y = (diagnosis > 0).astype(float); chosen = draw_exams(np.asarray([exam_of(i) for i in ids]), y, exams, np.random.default_rng([seed, exams]))
+    return dict(dataset='KneeMRI', finding='ACL', exams=exams, scans=int(chosen.sum()),
+                rows=[dict(score=round(float(s), 4), label=int(v)) for s, v in zip(scores[chosen], y[chosen])])
+
+
 def run(artifact_root):
     """Save the declared check at the declared target."""
     result = kneemri_check(artifact_root, 0.90)
