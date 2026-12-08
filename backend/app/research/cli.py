@@ -142,7 +142,7 @@ def languages(db):
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('task',choices=['audit','audit-label-runtime','features','local-labels','languages','train','benchmark','benchmark-sampling','audit-export','audit-import','readiness','repair-labels','benchmark-labels','verify-device','final-fit','sota-baselines','depth-studies','external-kneemri','external-transfer','attribution','encoder-benchmark','demo-external-cases','latent-truth','latent-truth-external','latent-truth-recalibration','latent-truth-followup','simulation','simulation-recalibrated'])
+    parser=argparse.ArgumentParser();parser.add_argument('task',choices=['audit','audit-label-runtime','features','local-labels','languages','train','benchmark','benchmark-sampling','audit-export','audit-import','readiness','repair-labels','benchmark-labels','verify-device','final-fit','sota-baselines','depth-studies','external-kneemri','external-transfer','attribution','encoder-benchmark','demo-external-cases','latent-truth','latent-truth-external','latent-truth-recalibration','latent-truth-followup','simulation','simulation-recalibrated','decision-tools'])
     parser.add_argument('--limit',type=int);parser.add_argument('--device',default='auto')
     parser.add_argument('--per-language',type=int)
     parser.add_argument('--workers',type=int,choices=[1,2,3,4],default=1)
@@ -221,6 +221,16 @@ def main():
         result=run_external(ROOT/'data/external/kneemri',settings.artifact_root,args.source_experiment,
                             FrozenEncoder(ROOT/'models/dinov2-small',device=args.device),log=lambda line:print(line,flush=True))
         print(json.dumps(result['variants']['primary']['outcomes']['any_injury_vs_healthy'],indent=2));return
+    if args.task=='decision-tools':
+        if not args.source_experiment:parser.error('The decision tools require --source-experiment')
+        from .read_planner import run_read_planner
+        from .report_assistant import run_replay
+        from .review_band import run_review_band
+        from .site_calibration import run as run_site_calibration
+        source=settings.artifact_root/'experiments'/args.source_experiment;trust=settings.artifact_root/'trust_v2'/args.source_experiment
+        log=lambda line:print(line,flush=True)
+        run_replay(source,trust,log=log);run_review_band(source,settings.artifact_root/'review_band'/args.source_experiment,log=log)
+        run_read_planner(source,trust,log=log);run_site_calibration(settings.artifact_root);return
     if args.task=='external-transfer':
         if not args.source_experiment:parser.error('Transfer studies require --source-experiment')
         from .transfer import run_transfer

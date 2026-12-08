@@ -1,4 +1,4 @@
-name: CI
+name: CI/CD
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}   # never cancel a run that may be deploying
 
 jobs:
   backend-tests:
@@ -59,3 +59,33 @@ jobs:
           name: kneews-web-build
           path: kneews-web-build.tar.gz
           retention-days: 14
+
+  deploy:
+    name: Deploy to kneews.doctorx.io
+    needs: [backend-tests, web-build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Copy the tested code to the server
+        run: |
+          rsync -az --delete --exclude node_modules --exclude .next --exclude __pycache__ \
+            -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes" \
+            backend web scripts alembic.ini package.json "$TARGET:app/"
+      - name: Install, build, restart and health check
+        run: ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$TARGET" "./deploy.sh ${GITHUB_SHA::7}"
