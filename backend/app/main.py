@@ -395,3 +395,70 @@ def second_look(kind:Literal['omitted','unconfirmed']='omitted',finding:str|None
         raise HTTPException(404,'The latent-truth study has not been run for the deployed experiment')
     try:return worklist(root,kind,finding or None,language or None,limit,checked_only)
     except ValueError as exc:raise HTTPException(422,str(exc))
+
+
+def _deployed_roots():
+    """Saved latent-truth scores and the completed comparison of the deployed experiment."""
+    from .research.inference import final_model_root
+    try:experiment_id=final_model_root().name
+    except ValueError as exc:raise HTTPException(404,str(exc))
+    root=settings.artifact_root/'trust_v2'/experiment_id
+    if not (root/'cells.npz').exists():raise HTTPException(404,'The latent-truth study has not been run for the deployed experiment')
+    return root,settings.artifact_root/'experiments'/experiment_id
+
+
+class AssistantRequest(BaseModel):
+    study_id:str
+    report:str|None=Field(None,max_length=20000)
+    floor:float=Field(0.90,ge=0.5,lt=1)
+    use_local_model:bool=False
+
+@app.post('/api/report-assistant')
+def report_assistant(request:AssistantRequest):
+    """Read a report into the four states and list unmentioned findings that the images rank high (AMENDMENT-010)."""
+    import httpx
+    from .research.report_assistant import assist
+    root,_=_deployed_roots()
+    local=dict(url=settings.local_llm_url,model=settings.local_llm_model) if request.use_local_model and request.report else {}
+    try:return assist(root,request.study_id,request.report,request.floor,**local)
+    except httpx.HTTPError as exc:raise HTTPException(503,f'The local language model is not reachable: {exc}')
+    except ValueError as exc:raise HTTPException(422,str(exc))
+
+
+@app.get('/api/read-planner')
+def read_planner(budget:int=Query(50,ge=1,le=500)):
+    """Report-only studies an expert should read next to tighten the trust table (AMENDMENT-010)."""
+    from .research.read_planner import recommend
+    root,source=_deployed_roots()
+    try:return recommend(root,source,budget)
+    except ValueError as exc:raise HTTPException(422,str(exc))
+
+
+@app.get('/api/review-band')
+def review_band():
+    """Review bands set from a target error, with their cross-fitted check on expert studies (AMENDMENT-010)."""
+    from .research.inference import final_model_root
+    try:path=settings.artifact_root/'review_band'/final_model_root().name/'results.json'
+    except ValueError as exc:raise HTTPException(404,str(exc))
+    if not path.exists():raise HTTPException(404,'The review-band study has not been run for the deployed experiment')
+    return json.loads(path.read_text())
+
+
+class CalibrationRequest(BaseModel):
+    scores:list[float]=Field(min_length=2,max_length=5000)
+    labels:list[int]=Field(min_length=2,max_length=5000)
+    target:float=Field(0.90,ge=0.5,lt=1)
+
+@app.get('/api/site-calibration')
+def site_calibration_check(target:float=Query(0.90,ge=0.8,le=0.95)):
+    """How a threshold set on k labelled external exams behaves on the other exams (AMENDMENT-010)."""
+    from .research.site_calibration import kneemri_check
+    try:return kneemri_check(settings.artifact_root,target)
+    except ValueError as exc:raise HTTPException(404 if 'not been run' in str(exc) else 422,str(exc))
+
+@app.post('/api/site-calibration')
+def site_calibration(request:CalibrationRequest):
+    """Threshold for a target specificity from locally labelled scans supplied by the user."""
+    from .research.site_calibration import calibrate
+    try:return calibrate(request.labels,request.scores,request.target)
+    except ValueError as exc:raise HTTPException(422,str(exc))
