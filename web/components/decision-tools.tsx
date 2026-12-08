@@ -117,6 +117,7 @@ export function SiteCalibration(){
   try{setOwn(await getJSON<Calibration>('/site-calibration',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scores:rows.map(r=>r[0]),labels:rows.map(r=>r[1]),target})}));setProblem('')}
   catch(e){setProblem((e as Error).message);setOwn(null)}
  }
+ async function example(){try{const d=await getJSON<{rows:{score:number;label:number}[]}>('/site-calibration/example?exams=40');setText(d.rows.map(r=>`${r.score}, ${r.label}`).join('\n'));setOwn(null);setProblem('')}catch(e){setProblem((e as Error).message)}}
  if(!data)return <Unavailable name="Site calibration" error={error}/>;
  const forty=data.rows.find(r=>r.labelled_exams===40)||data.rows[0],sizes=data.rows.map(r=>r.labelled_exams);
  return <>
@@ -137,7 +138,7 @@ export function SiteCalibration(){
      {data.rows.map(r=><tr key={r.labelled_exams}><td><strong>{r.labelled_exams}</strong></td><td>{pct(r.threshold.mean)} · {pct(r.threshold.low)} to {pct(r.threshold.high)}</td><td>{pct(r.specificity.mean)} · {pct(r.specificity.low)} to {pct(r.specificity.high)}</td><td>{pct(r.share_of_draws_within_five_points)} of draws</td></tr>)}</tbody></table></div></div>
   </section>
   <section className="panel">
-   <div className="section-title"><div><h2>Calibrate on your own scans</h2><p>One line per scan: the model score for the finding, then 1 if the finding is truly present or 0 if not.</p></div><button className="button" onClick={calibrate} disabled={!text.trim()}>Set threshold</button></div>
+   <div className="section-title"><div><h2>Calibrate on your own scans</h2><p>One line per scan: the model score for the finding, then 1 if the finding is truly present or 0 if not.</p></div><span className="tool-actions"><button className="button secondary" onClick={example}>Load 40 example exams</button><button className="button" onClick={calibrate} disabled={!text.trim()}>Set threshold</button></span></div>
    <div className="assistant-body"><textarea className="report-input small" value={text} onChange={e=>setText(e.target.value)} placeholder={'0.31, 1\n0.08, 0\n0.12, 0\n0.44, 1'} spellCheck={false} aria-label="Scores and labels"/>
     {problem&&<div className="alert">{problem}</div>}
     {own&&<><div className="prompt-card clear"><SlidersHorizontal size={18}/><div><strong>Call the finding present above {pct(own.threshold,1)}</strong>

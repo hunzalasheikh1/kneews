@@ -16,6 +16,10 @@ const short=(id:string)=>id.slice(-14);
 /** A rank is never shown as 100%: the top study is still only above the others. */
 const rank=(n:number)=>n>=0.99?pct(Math.min(n,0.999),1):pct(n);
 const signed=(n:number)=>(n<0?'−':'+')+pct(Math.abs(n));
+const SAMPLES=[
+ {name:'Short report',text:'Complete tear of the anterior cruciate ligament. Medial meniscus intact. No joint effusion.'},
+ {name:'Fuller report',text:'Complete tear of the anterior cruciate ligament. Medial collateral ligament intact. Horizontal tear of the posterior horn of the medial meniscus. Lateral meniscus intact. Moderate joint effusion. Bone contusion of the lateral femoral condyle. No fracture. No Baker\'s cyst.'},
+ {name:'Spanish report',text:'Rotura completa del ligamento cruzado anterior. Menisco medial sin alteraciones. Derrame articular moderado. Sin fractura.'}];
 const post=(body:object)=>getJSON<Result>('/report-assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 
 export function ReportAssistant({openStudy}:{openStudy:(id:string)=>void}){
@@ -53,7 +57,8 @@ export function ReportAssistant({openStudy}:{openStudy:(id:string)=>void}){
     <div className="assistant-body">
      <form className="assistant-study" onSubmit={e=>{e.preventDefault();if(entry.trim())load(entry.trim())}}>
       <input value={entry} onChange={e=>setEntry(e.target.value)} placeholder="Study ID" aria-label="Study ID"/><button className="button secondary" disabled={busy}>Open</button></form>
-     {examples.length>0&&<div className="chip-row"><span>Examples</span>{examples.map(x=><button key={x.study_id} className={x.study_id===study?'chip selected':'chip'} onClick={()=>load(x.study_id)}>…{short(x.study_id)}</button>)}</div>}
+     {examples.length>0&&<div className="chip-row"><span>Example studies</span>{examples.map(x=><button key={x.study_id} className={x.study_id===study?'chip selected':'chip'} onClick={()=>load(x.study_id)}>…{short(x.study_id)}</button>)}</div>}
+     <div className="chip-row"><span>Example reports</span>{SAMPLES.map(s=><button key={s.name} className={report===s.text?'chip selected':'chip'} disabled={!study} onClick={()=>{setReport(s.text);setEdited(true)}}>{s.name}</button>)}</div>
      <textarea className="report-input" value={report} onChange={e=>{setReport(e.target.value);setEdited(true)}} placeholder="Paste or write the report here" spellCheck={false} aria-label="Report text"/>
      <div className="assistant-actions"><span className="tag">{result?READERS[result.reader]||result.reader:'—'}</span>
       <span><button className="text-button" disabled={!edited||busy} onClick={()=>load(study)}>Restore stored report</button>

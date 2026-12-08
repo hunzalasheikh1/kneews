@@ -45,6 +45,18 @@ def test_held_out_check_sets_the_threshold_on_drawn_exams_only():
     assert sc.exam_of('329637-8.pck') == '329637'
 
 
+def test_example_scans_are_drawn_by_exam_with_both_classes(tmp_path):
+    folder = tmp_path / 'external' / 'kneemri'; folder.mkdir(parents=True); rng = np.random.default_rng(6)
+    ids = np.asarray([f'{100 + i // 2}-{i % 2}.pck' for i in range(120)]); diagnosis = np.repeat(rng.random(60) < 0.3, 2).astype(int)
+    np.savez(folder / 'predictions-primary.npz', ids=ids, diagnosis=diagnosis, final_pooled=rng.random(120).astype(np.float32))
+    result = sc.example_scans(tmp_path, 20)
+    labels = [r['label'] for r in result['rows']]
+    assert result['scans'] == 40 and len(labels) == 40 and 0 < sum(labels) < 40 and all(0 <= r['score'] <= 1 for r in result['rows'])
+    assert sc.example_scans(tmp_path, 20) == result                 # the same draw every time
+    with pytest.raises(ValueError):
+        sc.example_scans(tmp_path / 'missing', 20)
+
+
 # --- review band --------------------------------------------------------------------------------
 
 def test_band_edges_keep_each_call_within_the_target():

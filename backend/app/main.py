@@ -462,3 +462,22 @@ def site_calibration(request:CalibrationRequest):
     from .research.site_calibration import calibrate
     try:return calibrate(request.labels,request.scores,request.target)
     except ValueError as exc:raise HTTPException(422,str(exc))
+
+
+@app.post('/api/clinical/reset')
+def clinical_reset(db:Session=Depends(session)):
+    """Forget finished analyses of the example and uploaded cases, so a demonstration can run them again from the start."""
+    studies=set(db.scalars(select(Study.id).where(Study.split.in_(['test','external']))).all())
+    finished=[j for j in db.scalars(select(Job).where(Job.kind=='infer',Job.status.in_(['completed','failed']))).all()
+              if j.config.get('model')=='final' and j.config.get('study_id') in studies]
+    for job in finished:db.delete(job)
+    db.commit()
+    return {'cleared':len(finished)}
+
+
+@app.get('/api/site-calibration/example')
+def site_calibration_example(exams:int=Query(40,ge=10,le=320)):
+    """Scores and labels of randomly drawn external exams, to try the calibration tool without preparing a file."""
+    from .research.site_calibration import example_scans
+    try:return example_scans(settings.artifact_root,exams)
+    except ValueError as exc:raise HTTPException(404,str(exc))
