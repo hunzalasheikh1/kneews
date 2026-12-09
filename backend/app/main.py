@@ -472,7 +472,8 @@ def clinical_reset(db:Session=Depends(session)):
               if j.config.get('model')=='final' and j.config.get('study_id') in studies]
     for job in finished:db.delete(job)
     db.commit()
-    return {'cleared':len(finished)}
+    from .library import remove_added
+    return {'cleared':len(finished),'library_cases_removed':remove_added(db)}
 
 
 @app.get('/api/site-calibration/example')
@@ -481,3 +482,20 @@ def site_calibration_example(exams:int=Query(40,ge=10,le=320)):
     from .research.site_calibration import example_scans
     try:return example_scans(settings.artifact_root,exams)
     except ValueError as exc:raise HTTPException(404,str(exc))
+
+
+class LibraryRequest(BaseModel):
+    key:str
+
+@app.get('/api/uploads/library')
+def upload_library(db:Session=Depends(session)):
+    """Scan files stored on the server that can be added as a case without uploading."""
+    from .library import available
+    return available(db)
+
+@app.post('/api/uploads/library',status_code=201)
+def upload_from_library(request:LibraryRequest,db:Session=Depends(session)):
+    from .library import add
+    try:return add(db,request.key)
+    except ValueError as exc:
+        db.rollback();raise HTTPException(422,str(exc))

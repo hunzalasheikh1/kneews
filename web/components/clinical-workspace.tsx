@@ -12,6 +12,7 @@ type Result={findings:Finding[];final_model_id:string;reference_performance:{mac
 type Explanation={sequences:{slot:number;name:string;attention:number;series_id:string|null;change_when_hidden:Record<string,number>|null}[];single_sequence:boolean;note:string};
 type Cohort={probability:number;share_of_healthy_exams_scored_lower:number;share_of_injured_exams_scored_lower:number;healthy_exams:number;injured_exams:number;note:string};
 type Job={id:string;status:string;progress:number;message:string;error:string|null;result:Result|Record<string,never>;created_at:string};
+type LibraryFile={key:string;file_name:string;size_bytes:number;added:boolean;shape:number[]|null;source:string|null};
 type Case={id:string;split:string;source:string;original_name:string|null;series:Series[];latest_job:Job|null;external_dataset?:string|null;
  reference?:{finding:string;diagnosis:string;injured:boolean;source:string}|null;cohort?:Cohort|null};
 type ModelInfo={available:boolean;reason?:string;id?:string;training_studies?:number;expert_target_studies?:number;seeds?:number[];
@@ -94,22 +95,25 @@ function Findings({result}:{result:Result}){
 }
 
 export function ClinicalWorkspace(){
- const [cases,setCases]=useState<Case[]>([]),[model,setModel]=useState<ModelInfo|null>(null),[selected,setSelected]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[clinician,setClinician]=useState('');
- const load=useCallback(async()=>{try{const [c,m]=await Promise.all([getJSON<Case[]>('/clinical/studies'),getJSON<ModelInfo>('/final-model')]);setCases(c);setModel(m);setSelected(s=>s||c[0]?.id||'')}catch(e){setError((e as Error).message)}},[]);
+ const [cases,setCases]=useState<Case[]>([]),[library,setLibrary]=useState<LibraryFile[]>([]),[picking,setPicking]=useState(false),[model,setModel]=useState<ModelInfo|null>(null),[selected,setSelected]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[clinician,setClinician]=useState('');
+ const load=useCallback(async()=>{try{const [c,m,l]=await Promise.all([getJSON<Case[]>('/clinical/studies'),getJSON<ModelInfo>('/final-model'),getJSON<LibraryFile[]>('/uploads/library').catch(()=>[] as LibraryFile[])]);setCases(c);setModel(m);setLibrary(l);setSelected(s=>s||c[0]?.id||'')}catch(e){setError((e as Error).message)}},[]);
  useEffect(()=>{load();const t=setInterval(load,3000);return()=>clearInterval(t)},[load]);
  const current=cases.find(c=>c.id===selected),job=current?.latest_job,running=!!job&&['queued','running'].includes(job.status);
  const result=job?.status==='completed'&&'findings' in (job.result||{})?job.result as Result:null;
  const needsProtocol=current?.split==='external'&&current.series.some(s=>!s.metadata.protocol_reviewed);
- async function reset(){setBusy(true);setError('');try{await getJSON('/clinical/reset',{method:'POST'});await load()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+ async function reset(){setBusy(true);setError('');try{await getJSON('/clinical/reset',{method:'POST'});setSelected('');setPicking(false);await load()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function analyze(){if(!current)return;setBusy(true);setError('');try{await getJSON('/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'infer',model:'final',study_id:current.id})});await load()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+ async function addFromServer(key:string){setBusy(true);setError('');try{await getJSON('/uploads/library',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key})});await load();setSelected(key);setPicking(false)}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function upload(file:File){setBusy(true);setError('');try{const form=new FormData();form.append('file',file);const r=await getJSON<{study_ids:string[]}>('/uploads',{method:'POST',body:form});await load();if(r.study_ids[0])setSelected(r.study_ids[0])}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  return <div className="clinical">
   <div className="alert error clinical-disclaimer" role="note"><ShieldAlert size={18}/><span><strong>Decision support for research only — not a medical device.</strong> Not clinically validated. Every output must be confirmed by a qualified radiologist; never use it alone for diagnosis or treatment.</span></div>
   {error&&<div className="alert error" role="alert">{error}<button onClick={()=>setError('')}>Dismiss</button></div>}
   {model&&!model.available&&<div className="alert error">No deployed model: {model.reason}</div>}
   <div className="clinical-grid">
-   <section className="panel case-list"><div className="section-title"><div><h2>Cases</h2><p>Example scans stored on the server, and your uploads. Pick one and press Analyse.</p></div><button className="text-button" disabled={busy} title="Forget finished analyses so they can be run again" onClick={reset}>Clear results</button></div>
+   <section className="panel case-list"><div className="section-title"><div><h2>Cases</h2><p>Add a scan, select it and press Analyse.</p></div><button className="text-button" disabled={busy} title="Forget finished analyses so they can be run again" onClick={reset}>Start over</button></div>
     <label className="upload-button clinical-upload"><Upload size={15}/> Upload MRI (DICOM ZIP / NIfTI)<input type="file" accept=".zip,.nii,.gz" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)upload(f);e.target.value=''}}/></label>
+    {library.length>0&&<button className="upload-button clinical-upload server-pick" disabled={busy} onClick={()=>setPicking(!picking)}><Layers size={15}/> Choose a scan stored on the server</button>}
+    {picking&&<div className="library-list">{library.map(f=><button key={f.key} disabled={busy||f.added} onClick={()=>addFromServer(f.key)}><span><FileText size={14}/> {f.file_name}</span><small>{f.added?'Already in your cases':`${(f.size_bytes/1e6).toFixed(1)} MB${f.shape?` · ${f.shape[2]} slices`:''}`}</small></button>)}</div>}
     {cases.map(c=><button key={c.id} className={'case-item'+(c.id===selected?' active':'')} onClick={()=>setSelected(c.id)}>
      <strong>{c.original_name||'Study '+short(c.id)}</strong><small>{c.split==='test'?'Example test study':c.external_dataset?'External hospital · '+c.external_dataset:'Uploaded'} · {c.series.length} sequence{c.series.length===1?'':'s'}</small>
      <span className={'status'+(c.latest_job?.status==='completed'?' success':'')}>{c.latest_job?c.latest_job.status:'Not analysed'}</span></button>)}
