@@ -95,7 +95,7 @@ function Findings({result}:{result:Result}){
  </>;
 }
 
-export function ClinicalWorkspace(){
+export function ClinicalWorkspace({simple=false}:{simple?:boolean}={}){
  const [cases,setCases]=useState<Case[]>([]),[library,setLibrary]=useState<LibraryFile[]>([]),[picking,setPicking]=useState(false),[model,setModel]=useState<ModelInfo|null>(null),[selected,setSelected]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[clinician,setClinician]=useState('');
  const load=useCallback(async()=>{try{const [c,m,l]=await Promise.all([getJSON<Case[]>('/clinical/studies'),getJSON<ModelInfo>('/final-model'),getJSON<LibraryFile[]>('/uploads/library').catch(()=>[] as LibraryFile[])]);setCases(c);setModel(m);setLibrary(l);setSelected(s=>s||c[0]?.id||'')}catch(e){setError((e as Error).message)}},[]);
  useEffect(()=>{load();const t=setInterval(load,3000);return()=>clearInterval(t)},[load]);
@@ -107,7 +107,7 @@ export function ClinicalWorkspace(){
  async function addFromServer(key:string){setBusy(true);setError('');try{await getJSON('/uploads/library',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key})});await load();setSelected(key);setPicking(false)}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function upload(file:File){setBusy(true);setError('');try{const form=new FormData();form.append('file',file);const r=await getJSON<{study_ids:string[]}>('/uploads',{method:'POST',body:form});await load();if(r.study_ids[0])setSelected(r.study_ids[0])}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  return <div className="clinical">
-  <div className="alert error clinical-disclaimer" role="note"><ShieldAlert size={18}/><span><strong>Decision support for research only — not a medical device.</strong> Not clinically validated. Every output must be confirmed by a qualified radiologist; never use it alone for diagnosis or treatment.</span></div>
+  {!simple&&<div className="alert error clinical-disclaimer" role="note"><ShieldAlert size={18}/><span><strong>Decision support for research only — not a medical device.</strong> Not clinically validated. Every output must be confirmed by a qualified radiologist; never use it alone for diagnosis or treatment.</span></div>}
   {error&&<div className="alert error" role="alert">{error}<button onClick={()=>setError('')}>Dismiss</button></div>}
   {model&&!model.available&&<div className="alert error">No deployed model: {model.reason}</div>}
   <div className="clinical-grid">
@@ -118,7 +118,7 @@ export function ClinicalWorkspace(){
     {cases.map(c=><button key={c.id} className={'case-item'+(c.id===selected?' active':'')} onClick={()=>setSelected(c.id)}>
      <strong>{c.original_name||'Study '+short(c.id)}</strong><small>{c.split==='test'?'Example test study':c.external_dataset?'External hospital · '+c.external_dataset:'Uploaded'} · {c.series.length} sequence{c.series.length===1?'':'s'}</small>
      <span className={'status'+(c.latest_job?.status==='completed'?' success':'')}>{c.latest_job?c.latest_job.status:'Not analysed'}</span></button>)}
-    {model?.available&&<div className="model-card"><h3>Deployed model</h3><p>Noise-aware pooled model · {model.seeds?.length}-seed ensemble · trained on {model.training_studies?.toLocaleString()} studies ({model.expert_target_studies} expert-labelled)</p>
+    {!simple&&model?.available&&<div className="model-card"><h3>Deployed model</h3><p>Noise-aware pooled model · {model.seeds?.length}-seed ensemble · trained on {model.training_studies?.toLocaleString()} studies ({model.expert_target_studies} expert-labelled)</p>
      {model.reference_performance&&<p>Cross-validated macro AUC {model.reference_performance.macro_auc.toFixed(2)} on 58 expert studies</p>}<small>{model.id}</small></div>}
    </section>
    <div>{!current?<section className="panel"><div className="empty"><Layers size={30}/><p>Select or upload a case.</p></div></section>:<>

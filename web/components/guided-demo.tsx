@@ -42,15 +42,9 @@ export function GuidedDemo({openStudy}:{openStudy:(id:string)=>void}){
    <div className="demo-head"><span className="demo-icon"><Icon size={22}/></span><div><small>STEP {index+1} OF {STEPS.length} · FOR THE {step.who.toUpperCase()}</small><h2>{step.title}</h2></div>
     <div className="demo-nav"><button className="button secondary" disabled={index===0} onClick={()=>setIndex(index-1)}><ArrowLeft size={15}/> Back</button>
      <button className="button" disabled={index===STEPS.length-1} onClick={()=>setIndex(index+1)}>Next <ArrowRight size={15}/></button></div></div>
-   <div className="demo-grid">
-    <div><h4>The problem</h4><p>{step.problem}</p></div>
-    <div><h4>What you do</h4><ol>{step.how.map(h=><li key={h}>{h}</li>)}</ol></div>
-    <div><h4>What you get</h4><p>{step.value}</p></div>
-    <div><h4>How we know</h4><p>{step.proof}</p></div>
-   </div>
+   <p className="demo-value">{step.value}</p>
   </section>
-  <div className="demo-try">TRY IT BELOW</div>
-  {step.key==='scan'&&<ClinicalWorkspace/>}
+  {step.key==='scan'&&<ClinicalWorkspace simple/>}
   {step.key==='report'&&<ReportAssistant openStudy={openStudy}/>}
   {step.key==='look'&&<SecondLook openStudy={openStudy}/>}
   {step.key==='site'&&<SiteCalibration/>}
