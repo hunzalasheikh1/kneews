@@ -230,3 +230,24 @@ def test_overview_local_coverage_is_specific_to_configured_prompt_and_model(clie
     data=http.get('/api/overview').json()
     assert data['local_labelled_studies']==1 and data['local_label_version']==current.version
     assert data['labelled_studies']>data['local_labelled_studies']
+
+
+def test_library_file_becomes_a_case_once_and_reset_removes_it(client,tmp_path,monkeypatch):
+    from app import library
+    from app.config import settings
+    http,db=client
+    monkeypatch.setattr(settings,'data_root',tmp_path)
+    key='kneemri-qa-'+str(uuid.uuid4());(tmp_path/'uploads'/key).mkdir(parents=True);(tmp_path/'uploads'/key/'original.nii.gz').write_bytes(b'x'*10)
+    db.add(Study(id=key,source='upload',split='external',metadata_json={'external_dataset':'KneeMRI','original_name':'QA exam'}));db.flush()
+    from app.models import Series
+    db.add(Series(id='nifti-'+key,study_id=key,plane='Sagittal',format='nifti',relative_path=f'uploads/{key}/original.nii.gz',metadata_json={'shape':[4,4,2],'protocol_reviewed':True}));db.flush()
+    built=[e for e in library.build(db) if e['key']==key]
+    assert built and built[0]['file_name'].endswith('.nii.gz')
+    listed=next(e for e in http.get('/api/uploads/library').json() if e['key']==key)
+    assert listed['added'] is True and listed['size_bytes']==10
+    assert http.post('/api/uploads/library',json={'key':key}).status_code==422          # already a case
+    assert http.post('/api/clinical/reset').json()['library_cases_removed']>=1
+    assert db.get(Study,key) is None
+    assert http.post('/api/uploads/library',json={'key':key}).json()=={'study_ids':[key],'series':1}
+    assert db.get(Study,key).series[0].relative_path==f'uploads/{key}/original.nii.gz'
+    assert http.post('/api/uploads/library',json={'key':'not-there'}).status_code==422
