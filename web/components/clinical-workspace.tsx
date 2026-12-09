@@ -76,22 +76,17 @@ function Findings({result}:{result:Result}){
    <div className="summary-tile absent"><strong>{counts.absent}</strong><span>Likely absent</span></div>
   </div>
   {result.feature_provenance?.errors?.length>0&&<div className="alert error">Some sequences could not be processed: {result.feature_provenance.errors.map(e=>e.error).join('; ')}</div>}
-  <section className="panel findings-table"><div className="section-title"><div><h2>The 12 findings</h2><p>One row per finding. Press “Why” to see which image series led to a result.</p></div></div>
-   <div className="table-wrap"><table><thead><tr><th>#</th><th>FINDING</th><th>AREA</th><th>RESULT</th><th>PROBABILITY</th><th>RANGE</th><th>RELIABILITY</th><th/></tr></thead><tbody>
-    {GROUPS.flatMap(([group,names])=>names.map(name=>({group,name}))).map(({group,name},index)=>{const f=byName[name];if(!f)return null;const v=verdict(f,lower,upper),Icon=v.icon,r=reliability(refs[name]?.auc);
-     return [<tr key={name} className={'ft-row '+v.key}>
+  <section className="panel findings-table"><div className="section-title"><div><h2>The 12 findings</h2><p>One row per finding.</p></div></div>
+   <div className="table-wrap"><table><thead><tr><th>#</th><th>FINDING</th><th>AREA</th><th>RESULT</th><th>PROBABILITY</th></tr></thead><tbody>
+    {GROUPS.flatMap(([group,names])=>names.map(name=>({group,name}))).map(({group,name},index)=>{const f=byName[name];if(!f)return null;const v=verdict(f,lower,upper),Icon=v.icon;
+     return <tr key={name} className={'ft-row '+v.key}>
       <td>{index+1}</td><td><strong>{NAMES[name]||name}</strong></td><td>{group}</td>
       <td><span className={'ft-result '+v.key}><Icon size={14}/>{SHORT[v.key]}</span></td>
       <td><div className="ft-prob"><strong>{(f.probability*100).toFixed(0)}%</strong>
-       <div className="cf-bar" aria-label={`${name} probability ${(f.probability*100).toFixed(0)} percent`}><div className="band" style={{left:lower*100+'%',width:(upper-lower)*100+'%'}}/>
-        <div className="range" style={{left:f.seed_min*100+'%',width:Math.max(0.6,(f.seed_max-f.seed_min)*100)+'%'}}/><div className="dot" style={{left:f.probability*100+'%'}}/></div></div></td>
-      <td className="ft-nowrap">{(f.seed_min*100).toFixed(0)}–{(f.seed_max*100).toFixed(0)}%</td>
-      <td><span className={'cf-reliability '+r.cls} title="Cross-validated performance of this method for this finding on 58 expert-labelled studies">{r.label}</span></td>
-      <td><button className="why-button" aria-expanded={open===name} onClick={()=>setOpen(open===name?'':name)}>Why {open===name?<ChevronUp size={13}/>:<ChevronDown size={13}/>}</button></td>
-     </tr>,open===name&&<tr key={name+'-why'} className="ft-why"><td colSpan={8}><Why finding={name} explanation={result.explanation}/></td></tr>]})}
+       <div className="cf-bar" aria-label={`${name} probability ${(f.probability*100).toFixed(0)} percent`}><div className="band" style={{left:lower*100+'%',width:(upper-lower)*100+'%'}}/><div className="dot" style={{left:f.probability*100+'%'}}/></div></div></td>
+     </tr>})}
    </tbody></table></div></section>
-  <p className="panel-note clinical-legend">Result: “Likely present” is 80% or more, “Likely absent” is 20% or less, “Needs review” is in between and goes to the radiologist. Dot = model probability. Thin bar = spread across the 3 model seeds (training variability, not a confidence interval). Shaded zone = {lower*100}–{upper*100}% indeterminate band where the system abstains.
-   Reliability = cross-validated AUC of this method for that finding on 58 expert-labelled studies{result.reference_performance?` (macro AUC ${result.reference_performance.macro_auc.toFixed(2)})`:''}. The deployed model was refit on all studies and has no independent test result.</p>
+  <p className="panel-note clinical-legend">“Likely present” is {upper*100}% or more, “Likely absent” is {lower*100}% or less, “Needs review” is in between and goes to the radiologist. The shaded part of each bar is that review zone.</p>
  </>;
 }
 
